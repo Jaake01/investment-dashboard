@@ -15,6 +15,7 @@ import { CsvImportError } from '../lib/csv';
 import { fetchPriceHistorySheet, lookupQuote } from '../lib/priceHistorySheet';
 import { useFxRate } from './useFxRate';
 import { activeApiKeyFor, type PriceEntry } from '../types';
+import { binanceBaseSymbol } from '../lib/binanceStream';
 
 const MIN_REFRESH_INTERVAL_MS = 60_000;
 // Twelve Data paces itself internally now (see the shared throttle in
@@ -49,21 +50,35 @@ export function usePrices() {
   // keep the default (gated) behavior.
   const refreshPrices = async (force = false) => {
     const now = Date.now();
+    let skippedLiveCrypto = false;
     const staleSymbols = Array.from(
       new Set(
         holdings
           .map((h) => h.symbol.trim())
           .filter((symbol) => symbol.length > 0)
           .filter((symbol) => {
-            if (force) return true;
             const cached = prices[symbol];
             if (!cached) return true;
-            return now - new Date(cached.updatedAt).getTime() > MIN_REFRESH_INTERVAL_MS;
+            const isFresh = now - new Date(cached.updatedAt).getTime() <= MIN_REFRESH_INTERVAL_MS;
+            // Crypto streamed live from Binance (useCryptoLivePrices) is
+            // skipped even on a forced refresh while its quote is fresh —
+            // re-fetching it would only spend Twelve Data credits (and 8s of
+            // throttle per symbol) on a staler price. If the stream is down,
+            // the quote goes stale and this falls back to the provider.
+            const isLiveCrypto = holdings.some((h) => h.symbol.trim() === symbol && h.assetClass === 'crypto') && binanceBaseSymbol(symbol) !== null;
+            if (isLiveCrypto && isFresh) {
+              skippedLiveCrypto = true;
+              return false;
+            }
+            if (force) return true;
+            return !isFresh;
           }),
       ),
     );
 
-    if (staleSymbols.length === 0) {
+    // A manual refresh with only live crypto still records today's snapshot
+    // (from the streamed prices) — the stream itself never does.
+    if (staleSymbols.length === 0 && !(force && skippedLiveCrypto)) {
       setErrors([]);
       return;
     }
@@ -121,7 +136,7 @@ export function usePrices() {
       }
     }
 
-    if (fetchedEntries.length > 0) {
+    if (fetchedEntries.length > 0 || (force && skippedLiveCrypto)) {
       applyPriceUpdates(fetchedEntries);
       const mergedPrices = { ...prices };
       for (const entry of fetchedEntries) {

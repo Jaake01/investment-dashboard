@@ -748,3 +748,32 @@ input, select {
   gap: 8px;
   margin-top: 8px;
 }
+
+.live-stream-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.live-stream-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.live-stream-live .live-stream-dot {
+  background: var(--gain);
+  animation: live-stream-pulse 2s ease-in-out infinite;
+}
+
+@keyframes live-stream-pulse {
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-stream-live .live-stream-dot { animation: none; }
+}

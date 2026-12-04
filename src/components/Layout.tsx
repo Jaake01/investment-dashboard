@@ -11,6 +11,7 @@ import { SettingsPanel } from './SettingsPanel';
 import { useAutoSync } from '../hooks/useAutoSync';
 import { useCashLedger } from '../hooks/useCashLedger';
 import { useRemoteSnapshots } from '../hooks/useRemoteSnapshots';
+import { useCryptoLivePrices } from '../hooks/useCryptoLivePrices';
 import { usePortfolio } from '../context/PortfolioContext';
 
 type Page = 'overview' | 'realized' | 'settings';
@@ -25,10 +26,12 @@ export function Layout() {
   // mounted, SettingsPanel isn't. Each hook dedupes its own background
   // behavior across multiple mounted instances, so SettingsPanel can still
   // call these itself for its status display. Prices/FX are manual-only
-  // (RefreshControl), so usePrices isn't mounted here.
+  // (RefreshControl), so usePrices isn't mounted here — except crypto, which
+  // streams live from Binance (no API key, no Twelve Data credits).
   useAutoSync();
   useCashLedger();
   useRemoteSnapshots();
+  const cryptoStreamStatus = useCryptoLivePrices();
 
   // 'system' leaves no data-theme attribute set, so the OS-driven
   // prefers-color-scheme media query in index.css takes over naturally.
@@ -69,7 +72,7 @@ export function Layout() {
           </nav>
           {/* Same row as the tab buttons (not the title above) — visible on
               every page, not just 總覽, since refreshing isn't tab-specific. */}
-          <RefreshControl />
+          <RefreshControl cryptoStreamStatus={cryptoStreamStatus} />
         </div>
       </header>
       <main className="app-main">

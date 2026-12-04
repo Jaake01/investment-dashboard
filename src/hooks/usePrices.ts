@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { usePortfolio } from '../context/PortfolioContext';
-import { getProvider, PriceFetchError } from '../lib/priceProviders';
+import { getProvider, PRICE_PROVIDERS, PriceFetchError } from '../lib/priceProviders';
 import {
   computeClassCostValues,
   computeClassValues,
@@ -109,6 +109,27 @@ export function usePrices() {
       } catch (err) {
         fetchErrors.push(err instanceof CsvImportError ? err.message : '股價歷史 Sheet 讀取失敗');
       }
+    }
+
+    // US stocks go to Finnhub whenever a Finnhub key is saved, whichever
+    // provider is selected — its free tier has no daily cap (unlike Twelve
+    // Data's 800/day), and it's the same source useUsStockAutoRefresh uses.
+    const finnhubKey = settings.finnhubApiKey.trim();
+    if (finnhubKey && settings.priceProvider !== 'finnhub') {
+      const usSymbols = remainingSymbols.filter((symbol) =>
+        holdings.some((h) => h.symbol.trim() === symbol && h.assetClass === 'us_stock'),
+      );
+      for (let i = 0; i < usSymbols.length; i++) {
+        const symbol = usSymbols[i];
+        try {
+          const { price, changePercent } = await PRICE_PROVIDERS.finnhub.fetchQuote(symbol, finnhubKey, 'us_stock');
+          fetchedEntries.push({ symbol, price, changePercent, updatedAt: new Date().toISOString() });
+        } catch (err) {
+          fetchErrors.push(err instanceof PriceFetchError ? err.message : `${symbol}：報價失敗`);
+        }
+        if (i < usSymbols.length - 1) await sleep(REQUEST_DELAY_MS.finnhub);
+      }
+      remainingSymbols = remainingSymbols.filter((symbol) => !usSymbols.includes(symbol));
     }
 
     if (remainingSymbols.length > 0) {

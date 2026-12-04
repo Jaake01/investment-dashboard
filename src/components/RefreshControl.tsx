@@ -3,6 +3,7 @@ import { useFxRate } from '../hooks/useFxRate';
 import { useCashLedger } from '../hooks/useCashLedger';
 import { usePortfolio } from '../context/PortfolioContext';
 import type { StreamStatus } from '../lib/binanceStream';
+import type { UsStockRefreshStatus } from '../hooks/useUsStockAutoRefresh';
 
 const STREAM_STATUS_LABELS: Record<Exclude<StreamStatus, 'idle'>, string> = {
   connecting: '加密貨幣即時報價連線中…',
@@ -14,7 +15,23 @@ const STREAM_STATUS_LABELS: Record<Exclude<StreamStatus, 'idle'>, string> = {
 // than inside any one card — refreshing prices isn't specific to 總覽, and
 // this way it's reachable without switching tabs. Used to live inline in
 // SettingsPanel; moved out so it doesn't require opening 設定 first.
-export function RefreshControl({ cryptoStreamStatus }: { cryptoStreamStatus: StreamStatus }) {
+function usStockLabel(status: UsStockRefreshStatus): string {
+  if (status.kind === 'off') return '';
+  const time = status.lastUpdatedAt
+    ? new Date(status.lastUpdatedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })
+    : null;
+  if (status.kind === 'closed') return `美股休市中${time ? `（${time} 更新）` : ''}`;
+  if (status.isFetching && !time) return '美股每分鐘更新：讀取中…';
+  return `美股每分鐘更新${time ? `：${time}` : ''}`;
+}
+
+export function RefreshControl({
+  cryptoStreamStatus,
+  usStockRefresh,
+}: {
+  cryptoStreamStatus: StreamStatus;
+  usStockRefresh: { status: UsStockRefreshStatus; error: string };
+}) {
   const { prices, holdings } = usePortfolio();
   const {
     refreshFxRate,
@@ -35,7 +52,9 @@ export function RefreshControl({ cryptoStreamStatus }: { cryptoStreamStatus: Str
   // throws the exact same message for both the price loop and the FX rate
   // (both hit Twelve Data), which would otherwise double up here even
   // though priceErrors is already deduped within itself.
-  const refreshErrors = Array.from(new Set([...priceErrors, fxError, cashLedgerError].filter((e): e is string => Boolean(e))));
+  const refreshErrors = Array.from(
+    new Set([...priceErrors, fxError, cashLedgerError, usStockRefresh.error].filter((e): e is string => Boolean(e))),
+  );
 
   const handleRefreshAll = async () => {
     await Promise.all([refreshPrices(true), canAutoFetchFx ? refreshFxRate() : Promise.resolve(), refreshCashLedger()]);
@@ -48,10 +67,16 @@ export function RefreshControl({ cryptoStreamStatus }: { cryptoStreamStatus: Str
   // Live-streamed crypto entries are excluded (their timestamp moves every
   // couple of seconds, which would make this label meaningless for the
   // stocks/FX that still only update on this button).
-  const liveSymbols =
-    cryptoStreamStatus === 'live'
-      ? new Set(holdings.filter((h) => h.assetClass === 'crypto').map((h) => h.symbol.trim()))
-      : new Set<string>();
+  // Same for US stocks while they're on the once-a-minute Finnhub loop.
+  const liveSymbols = new Set(
+    holdings
+      .filter(
+        (h) =>
+          (h.assetClass === 'crypto' && cryptoStreamStatus === 'live') ||
+          (h.assetClass === 'us_stock' && usStockRefresh.status.kind !== 'off'),
+      )
+      .map((h) => h.symbol.trim()),
+  );
   const priceTimestamps = Object.values(prices)
     .filter((p) => !liveSymbols.has(p.symbol))
     .map((p) => new Date(p.updatedAt).getTime())
@@ -69,6 +94,12 @@ export function RefreshControl({ cryptoStreamStatus }: { cryptoStreamStatus: Str
         <span className={`live-stream-label live-stream-${cryptoStreamStatus}`}>
           <span className="live-stream-dot" aria-hidden="true" />
           {STREAM_STATUS_LABELS[cryptoStreamStatus]}
+        </span>
+      )}
+      {usStockRefresh.status.kind !== 'off' && (
+        <span className={`live-stream-label ${usStockRefresh.status.kind === 'active' ? 'live-stream-live' : ''}`}>
+          <span className="live-stream-dot" aria-hidden="true" />
+          {usStockLabel(usStockRefresh.status)}
         </span>
       )}
       {refreshErrors.length > 0 && (

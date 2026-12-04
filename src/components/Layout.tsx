@@ -12,6 +12,7 @@ import { useAutoSync } from '../hooks/useAutoSync';
 import { useCashLedger } from '../hooks/useCashLedger';
 import { useRemoteSnapshots } from '../hooks/useRemoteSnapshots';
 import { useCryptoLivePrices } from '../hooks/useCryptoLivePrices';
+import { useUsStockAutoRefresh } from '../hooks/useUsStockAutoRefresh';
 import { usePortfolio } from '../context/PortfolioContext';
 
 type Page = 'overview' | 'realized' | 'settings';
@@ -32,6 +33,8 @@ export function Layout() {
   useCashLedger();
   useRemoteSnapshots();
   const cryptoStreamStatus = useCryptoLivePrices();
+  // US stocks: once a minute via Finnhub while the market is open.
+  const usStockRefresh = useUsStockAutoRefresh();
 
   // 'system' leaves no data-theme attribute set, so the OS-driven
   // prefers-color-scheme media query in index.css takes over naturally.
@@ -72,7 +75,7 @@ export function Layout() {
           </nav>
           {/* Same row as the tab buttons (not the title above) — visible on
               every page, not just 總覽, since refreshing isn't tab-specific. */}
-          <RefreshControl cryptoStreamStatus={cryptoStreamStatus} />
+          <RefreshControl cryptoStreamStatus={cryptoStreamStatus} usStockRefresh={usStockRefresh} />
         </div>
       </header>
       <main className="app-main">

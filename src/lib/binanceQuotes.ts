@@ -1,0 +1,93 @@
+import type { PriceEntry } from '../types';
+
+// Binance's public market-data host: no API key and no daily quota (only a
+// generous per-IP weight limit), so crypto can refresh every minute without
+// touching Twelve Data credits.
+const BINANCE_TICKER_URL = 'https://data-api.binance.vision/api/v3/ticker/24hr';
+
+// Stablecoins are pinned at ~1 against USDT, and USDT itself has no USDT pair.
+const SKIP_SYMBOLS = new Set(['USDT', 'USDC', 'FDUSD', 'DAI', 'TUSD', 'BUSD', 'USD']);
+
+// Holdings may store a crypto symbol as a bare ticker ("BTC") or as a pair
+// ("BTC/USD", the Twelve Data convention). Binance quotes against USDT, which
+// this app treats as ~USD (the same USDC≈USD assumption as everywhere else).
+export function binanceBaseSymbol(symbol: string): string | null {
+  const base = symbol.trim().toUpperCase().split('/')[0];
+  if (!/^[A-Z0-9]{2,15}$/.test(base) || SKIP_SYMBOLS.has(base)) return null;
+  return base;
+}
+
+interface TickerResponse {
+  symbol: string;
+  lastPrice: string;
+  priceChangePercent: string;
+}
+
+async function fetchTickers(pairs: string[]): Promise<TickerResponse[]> {
+  const url = `${BINANCE_TICKER_URL}?symbols=${encodeURIComponent(JSON.stringify(pairs))}`;
+  const response = await fetch(url);
+  if (response.status === 400) throw new InvalidSymbolError();
+  if (!response.ok) throw new Error(`Binance HTTP ${response.status}`);
+  return (await response.json()) as TickerResponse[];
+}
+
+class InvalidSymbolError extends Error {}
+
+export interface BinanceQuoteResult {
+  entries: PriceEntry[];
+  // Holding symbols Binance has no USDT pair for (or that were skipped as
+  // stablecoins) — callers fall back to the regular provider for these.
+  unsupported: string[];
+}
+
+// One request for every crypto holding. Binance rejects the whole batch if
+// any one pair doesn't exist, so on that 400 it retries pair by pair to find
+// out which ones are actually missing. Network/server errors are thrown.
+export async function fetchBinanceQuotes(symbols: string[]): Promise<BinanceQuoteResult> {
+  const byPair = new Map<string, string[]>(); // "BTCUSDT" → holding symbols
+  const unsupported: string[] = [];
+  for (const symbol of symbols) {
+    const base = binanceBaseSymbol(symbol);
+    if (!base) {
+      unsupported.push(symbol);
+      continue;
+    }
+    const pair = `${base}USDT`;
+    byPair.set(pair, [...(byPair.get(pair) ?? []), symbol]);
+  }
+  const pairs = Array.from(byPair.keys());
+  if (pairs.length === 0) return { entries: [], unsupported };
+
+  let tickers: TickerResponse[];
+  try {
+    tickers = await fetchTickers(pairs);
+  } catch (err) {
+    if (!(err instanceof InvalidSymbolError)) throw err;
+    const results = await Promise.all(
+      pairs.map((pair) =>
+        fetchTickers([pair]).catch((e) => {
+          if (e instanceof InvalidSymbolError) return [];
+          throw e;
+        }),
+      ),
+    );
+    tickers = results.flat();
+  }
+
+  const entries: PriceEntry[] = [];
+  const updatedAt = new Date().toISOString();
+  const found = new Set<string>();
+  for (const t of tickers) {
+    const price = Number(t.lastPrice);
+    if (!Number.isFinite(price) || price <= 0) continue;
+    const changePercent = Number(t.priceChangePercent);
+    found.add(t.symbol);
+    for (const symbol of byPair.get(t.symbol) ?? []) {
+      entries.push({ symbol, price, changePercent: Number.isFinite(changePercent) ? changePercent : undefined, updatedAt });
+    }
+  }
+  for (const [pair, holdingSymbols] of byPair) {
+    if (!found.has(pair)) unsupported.push(...holdingSymbols);
+  }
+  return { entries, unsupported };
+}

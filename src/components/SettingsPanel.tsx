@@ -181,7 +181,7 @@ export function SettingsPanel() {
           />
         </div>
         <p className="settings-hint">
-          每個報價來源會分開記住自己的 API key，切換來源不會遺失另一個已經填過的 key。Key 僅儲存在你的瀏覽器 localStorage，不會傳送到除報價來源以外的任何地方。報價、匯率只會在按下頁首的「立即刷新報價」時更新（不會自動刷新）——選擇 Twelve Data 時，那顆按鈕也會一併刷新美元/台幣、日圓/台幣匯率；有設定現金帳戶 Sheet 網址時也會一併重新讀取現金餘額。
+          每個報價來源會分開記住自己的 API key，切換來源不會遺失另一個已經填過的 key。Key 僅儲存在你的瀏覽器 localStorage，不會傳送到除報價來源以外的任何地方。加密貨幣報價來自 Binance（免費、不需 key），每分鐘自動更新一次，按「立即刷新報價」時也會更新；股票報價與匯率只會在按下頁首的「立即刷新報價」時更新，不會自動刷新、不會額外消耗額度——選擇 Twelve Data 時，那顆按鈕也會一併刷新美元/台幣、日圓/台幣匯率；有設定現金帳戶 Sheet 網址時也會一併重新讀取現金餘額。
         </p>
         {cashLedgerError && <p className="form-error">現金帳戶讀取失敗：{cashLedgerError}</p>}
       </div>

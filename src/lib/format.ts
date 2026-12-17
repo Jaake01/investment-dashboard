@@ -104,3 +104,16 @@ export function googleNewsUrlFor(symbol: string): string {
   });
   return `https://www.google.com/search?${params.toString()}`;
 }
+
+// Google News search for general US-stock-market coverage from the past 24
+// hours (qdr:d), newest first — linked from the 持股清單 header.
+export function usMarketNewsUrl(): string {
+  const params = new URLSearchParams({
+    q: '美股 新聞',
+    tbm: 'nws',
+    tbs: 'qdr:d,sbd:1',
+    hl: 'zh-TW',
+    gl: 'TW',
+  });
+  return `https://www.google.com/search?${params.toString()}`;
+}

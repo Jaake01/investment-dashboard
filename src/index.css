@@ -777,3 +777,13 @@ input, select {
 @media (prefers-reduced-motion: reduce) {
   .live-stream-live .live-stream-dot { animation: none; }
 }
+
+.title-with-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.title-with-link .news-link-icon {
+  font-size: 0.8em;
+}

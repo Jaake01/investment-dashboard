@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { usePortfolio } from '../context/PortfolioContext';
 import { useFxRate } from '../hooks/useFxRate';
 import { computeClassTotals, computeHoldingMetrics, convertToTwd, currencyFor, type HoldingMetrics } from '../lib/calculations';
-import { formatAmount, formatShares, formatPercent, formatSignedNumber, formatTiered, googleNewsUrlFor } from '../lib/format';
+import { formatAmount, formatShares, formatPercent, formatSignedNumber, formatTiered, googleNewsUrlFor, usMarketNewsUrl } from '../lib/format';
 import { CASH_CURRENCY_ORDER, twdRateForCashCurrency } from '../lib/cashLedger';
 import { ASSET_CLASS_LABELS, type AssetClass, type Holding, type PriceEntry } from '../types';
 import { HoldingFormModal } from './HoldingFormModal';
@@ -251,7 +251,19 @@ export function HoldingsTable() {
   return (
     <section className="card">
       <div className="card-header">
-        <h2>持股清單</h2>
+        <h2 className="title-with-link">
+          持股清單
+          <a
+            className="news-link-icon"
+            href={usMarketNewsUrl()}
+            target="_blank"
+            rel="noreferrer"
+            title="在 Google 新聞搜尋「美股 新聞」（近 24 小時，依最新排序）"
+            aria-label="美股新聞（近 24 小時）"
+          >
+            📰
+          </a>
+        </h2>
         <button className="btn btn-primary" onClick={() => setIsAdding(true)}>
           + 新增持股
         </button>

@@ -6,8 +6,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fetchAndParseSheet } from '../src/lib/csv';
-import { fetchTwelveDataQuote } from '../src/lib/priceProviders/twelvedata';
-import { fetchPriceHistorySheet, lookupQuote, type TwQuote } from '../src/lib/priceHistorySheet';
+import { fetchBinanceDailyBars } from '../src/lib/binanceQuotes';
+import { closeOn, fetchDailyBarsFor, fetchUsdToTwdBars, type DailyBar } from '../src/lib/chartQuotes';
+import { processTransactions } from '../src/lib/transactions';
 import {
   computeClassCostValues,
   computeClassValues,
@@ -19,116 +20,109 @@ import {
 } from '../src/lib/calculations';
 import { recordSnapshot } from '../src/hooks/useSnapshots';
 import { DEFAULT_SHEET_URL } from '../src/lib/config';
-import type { Holding, PriceEntry, Snapshot } from '../src/types';
+import type { Holding, ImportedHoldingRow, PriceEntry, Snapshot } from '../src/types';
 
 const SHEET_URL = process.env.SNAPSHOT_SHEET_URL?.trim() || DEFAULT_SHEET_URL;
-const PRICE_HISTORY_SHEET_URL = process.env.SNAPSHOT_PRICE_HISTORY_SHEET_URL?.trim();
-const API_KEY = process.env.TWELVEDATA_API_KEY?.trim();
 const OUTPUT_PATH = fileURLToPath(new URL('../public/snapshots.json', import.meta.url));
-// Twelve Data's free tier rate limit — matches the delay usePrices.ts uses in the browser.
-const QUOTE_DELAY_MS = 8_000;
+const DAY_MS = 86_400_000;
+// Also redo the days before, which picks up corrected closes, trades entered
+// late, and days a run failed or was skipped.
+const DAYS_TO_RECORD = 3;
 
-// The snapshot's date label. Scheduled for 22:00 UTC (date D), but GitHub's
-// cron routinely starts hours late — recent runs began 02:00–05:45 UTC on
-// D+1 — and labeling with the plain UTC date then filed day D's snapshot
-// under D+1, leaving D empty and later overwriting the browser's real D+1
-// record with a value captured mid-TW-session. Shifting back 8 hours keeps
-// any run from 08:00 UTC D up to 08:00 UTC D+1 labeled D.
-function snapshotDateLabel(): string {
-  return new Date(Date.now() - 8 * 60 * 60_000).toISOString().slice(0, 10);
+// The latest UTC day whose US session is over (22:00 UTC is past the close in
+// both summer and winter time). Prices are then looked up *for that date*, so
+// it doesn't matter how late GitHub starts the job: this used to store
+// whatever the price was at run time, and delays of 10+ hours filed one day's
+// prices under another.
+function latestSettledDate(now = Date.now()): string {
+  return new Date(now - 22 * 60 * 60_000).toISOString().slice(0, 10);
 }
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt === 3) throw err;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5_000));
+    }
+  }
+}
+
+// Crypto from Binance (as in the browser): Yahoo drops whole days for it.
+async function fetchBars(row: ImportedHoldingRow): Promise<DailyBar[]> {
+  if (row.assetClass === 'crypto') {
+    const bars = await fetchBinanceDailyBars(row.symbol);
+    if (bars.length > 0) return bars;
+  }
+  return fetchDailyBarsFor(row.symbol, row.assetClass);
 }
 
 async function main() {
-  if (!API_KEY) {
-    console.error('Missing TWELVEDATA_API_KEY environment variable.');
-    process.exit(1);
-  }
+  const { rows, transactions } = await withRetry(() => fetchAndParseSheet(SHEET_URL));
+  const latestDate = latestSettledDate();
+  // Without a 交易紀錄 ledger there's no telling what was held on past days.
+  const dates = transactions
+    ? Array.from({ length: DAYS_TO_RECORD }, (_, i) =>
+        new Date(Date.parse(latestDate) - (DAYS_TO_RECORD - 1 - i) * DAY_MS).toISOString().slice(0, 10),
+      )
+    : [latestDate];
+  const rowsOn = (date: string): ImportedHoldingRow[] =>
+    transactions ? processTransactions(transactions.filter((tx) => tx.date <= date)).holdings : rows;
 
-  const { rows } = await fetchAndParseSheet(SHEET_URL);
-  const holdings: Holding[] = rows.map((row) => ({
-    id: row.symbol,
-    symbol: row.symbol,
-    name: row.name,
-    shares: row.shares,
-    avgCost: row.avgCost,
-    assetClass: row.assetClass,
-    source: 'import',
-  }));
-
-  const prices: Record<string, PriceEntry> = {};
-  const symbols = Array.from(new Set(holdings.map((h) => h.symbol.trim()).filter(Boolean)));
-
-  // TW quotes via the GAS-maintained 股價歷史 Sheet take priority for
-  // tw_stock holdings — Twelve Data's free tier doesn't reliably cover
-  // TWSE. Mirrors the same fallback usePrices.ts uses in the browser.
-  let twQuotes: Record<string, TwQuote> = {};
-  if (PRICE_HISTORY_SHEET_URL) {
-    try {
-      twQuotes = await fetchPriceHistorySheet(PRICE_HISTORY_SHEET_URL);
-    } catch (err) {
-      console.error('Price history sheet fetch failed:', err instanceof Error ? err.message : err);
+  const usdToTwdBars = await withRetry(fetchUsdToTwdBars);
+  const barsBySymbol = new Map<string, DailyBar[]>();
+  for (const date of dates) {
+    for (const row of rowsOn(date)) {
+      if (barsBySymbol.has(row.symbol)) continue;
+      barsBySymbol.set(row.symbol, await withRetry(() => fetchBars(row)));
     }
   }
 
-  const remainingSymbols: string[] = [];
-  for (const symbol of symbols) {
-    const holding = holdings.find((h) => h.symbol.trim() === symbol);
-    const quote = lookupQuote(twQuotes, symbol);
-    if (holding?.assetClass === 'tw_stock' && quote !== undefined) {
-      prices[symbol] = { symbol, price: quote.price, changePercent: quote.changePercent, updatedAt: new Date().toISOString() };
-    } else {
-      remainingSymbols.push(symbol);
+  let snapshots: Snapshot[] = existsSync(OUTPUT_PATH) ? JSON.parse(readFileSync(OUTPUT_PATH, 'utf-8')) : [];
+  for (const date of dates) {
+    const holdings: Holding[] = rowsOn(date).map((row) => ({ ...row, id: row.symbol, source: 'import' }));
+    const prices: Record<string, PriceEntry> = {};
+    const missing: string[] = [];
+    for (const { symbol, assetClass } of holdings) {
+      // Crypto trades every day, so a missing bar is a gap, not a holiday.
+      const price = closeOn(barsBySymbol.get(symbol) ?? [], date, assetClass === 'crypto' ? 0 : undefined);
+      if (price === undefined) missing.push(symbol);
+      else prices[symbol] = { symbol, price, updatedAt: new Date().toISOString() };
     }
-  }
+    const usdToTwd = closeOn(usdToTwdBars, date);
+    if (usdToTwd === undefined) missing.push('USD/TWD');
 
-  for (let i = 0; i < remainingSymbols.length; i++) {
-    const symbol = remainingSymbols[i];
-    const assetClass = holdings.find((h) => h.symbol.trim() === symbol)?.assetClass;
-    try {
-      const { price, changePercent } = await fetchTwelveDataQuote(symbol, API_KEY, assetClass);
-      prices[symbol] = { symbol, price, changePercent, updatedAt: new Date().toISOString() };
-    } catch (err) {
-      console.error(`quote failed for ${symbol}:`, err instanceof Error ? err.message : err);
+    // No price means no snapshot: valuing a holding at cost instead looks
+    // plausible and is wrong. Older days just keep what they had.
+    if (missing.length > 0 || usdToTwd === undefined) {
+      const message = `${date}: no close for ${missing.join(', ')}`;
+      if (date === latestDate) throw new Error(`${message} — not recording a snapshot.`);
+      console.warn(`${message} — keeping the existing snapshot.`);
+      continue;
     }
-    if (i < remainingSymbols.length - 1) await sleep(QUOTE_DELAY_MS);
+
+    const metrics = holdings.map((h) => computeHoldingMetrics(h, prices));
+    const totalTwd = computeTotalInTwd(metrics, usdToTwd);
+    if (totalTwd === null) throw new Error(`${date}: could not compute a TWD total.`);
+    // Unlike the browser, this script has no access to the 現金帳戶 cash
+    // ledger (a separate Sheet), so these totals are holdings-only. The
+    // 每日資產數據 Sheet wins over them for that reason.
+    snapshots = recordSnapshot(
+      snapshots,
+      {
+        totalValue: totalTwd,
+        totalCost: computeTotalCostInTwd(metrics, usdToTwd) ?? undefined,
+        classValues: computeClassValues(metrics),
+        classCostValues: computeClassCostValues(metrics),
+        symbolValues: computeSymbolValues(metrics),
+        symbolCostValues: computeSymbolCostValues(metrics),
+      },
+      date,
+    );
+    console.log(`Recorded snapshot for ${date}: ${totalTwd.toFixed(0)} TWD (${holdings.length} symbols)`);
   }
-
-  let usdToTwd: number | null = null;
-  try {
-    if (remainingSymbols.length > 0) await sleep(QUOTE_DELAY_MS);
-    usdToTwd = (await fetchTwelveDataQuote('USD/TWD', API_KEY)).price;
-  } catch (err) {
-    console.error('FX fetch failed:', err instanceof Error ? err.message : err);
-  }
-
-  const metrics = holdings.map((h) => computeHoldingMetrics(h, prices));
-  const totalTwd = computeTotalInTwd(metrics, usdToTwd);
-  if (totalTwd === null) {
-    console.error('Could not compute a TWD total (missing FX rate) — aborting without writing a snapshot.');
-    process.exit(1);
-  }
-
-  // Unlike the browser's usePrices.ts, this script has no access to the
-  // 現金帳戶 cash ledger (a separate Sheet the browser reads on its own) —
-  // totalTwd/classValues here are holdings-only, same pre-existing gap as
-  // before cost tracking was added.
-  const totalCostTwd = computeTotalCostInTwd(metrics, usdToTwd);
-
-  const existing: Snapshot[] = existsSync(OUTPUT_PATH) ? JSON.parse(readFileSync(OUTPUT_PATH, 'utf-8')) : [];
-  const next = recordSnapshot(existing, {
-    totalValue: totalTwd,
-    totalCost: totalCostTwd ?? undefined,
-    classValues: computeClassValues(metrics),
-    classCostValues: computeClassCostValues(metrics),
-    symbolValues: computeSymbolValues(metrics),
-    symbolCostValues: computeSymbolCostValues(metrics),
-  }, snapshotDateLabel());
-  writeFileSync(OUTPUT_PATH, `${JSON.stringify(next, null, 2)}\n`);
-  console.log(`Recorded snapshot for ${snapshotDateLabel()}: ${totalTwd.toFixed(0)} TWD (${symbols.length} symbols)`);
+  writeFileSync(OUTPUT_PATH, `${JSON.stringify(snapshots, null, 2)}\n`);
 }
 
 main().catch((err) => {

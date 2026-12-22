@@ -25,9 +25,9 @@ function sleep(ms: number) {
 
 // The 「立即刷新報價」 button (RefreshControl): fetches every holding's quote
 // once and records today's snapshot. Stocks come from my-chart's quote worker,
-// with the 股價歷史 Sheet (TW only) and Twelve Data/Finnhub as fallbacks, and
-// only update here. Crypto comes from Binance (free, no key), both here and
-// once a minute in the background (useCryptoAutoRefresh).
+// with the 股價歷史 Sheet (TW only) and Twelve Data/Finnhub as fallbacks;
+// crypto from Binance. Both also refresh once a minute in the background
+// (useQuoteAutoRefresh), without the fallbacks.
 export function usePrices() {
   const { holdings, settings, prices, cashBalances, applyPriceUpdates, recordCurrentSnapshot } = usePortfolio();
   const { effectiveUsdToTwd, effectiveJpyToTwd } = useFxRate();
@@ -35,7 +35,7 @@ export function usePrices() {
   const [errors, setErrors] = useState<string[]>([]);
   // A refresh can run for minutes (Twelve Data pacing); by the time it
   // records the snapshot, crypto has likely moved on (applied right away
-  // below, and by useCryptoAutoRefresh every minute). Reading prices through
+  // below, and by useQuoteAutoRefresh every minute). Reading prices through
   // this ref picks those up instead of the click-time `prices`.
   const pricesRef = useRef(prices);
   pricesRef.current = prices;
@@ -74,18 +74,21 @@ export function usePrices() {
     }
 
     let remainingSymbols = staleSymbols;
+    let chartComplete = true;
     if (remainingSymbols.length > 0) {
       try {
-        const entries = await fetchChartQuotes(
+        const { entries, complete } = await fetchChartQuotes(
           remainingSymbols.map((symbol) => ({
             symbol,
             assetClass: holdings.find((h) => h.symbol.trim() === symbol)?.assetClass,
           })),
         );
+        chartComplete = complete;
         fetchedEntries.push(...entries);
         const covered = new Set(entries.map((e) => e.symbol));
         remainingSymbols = remainingSymbols.filter((symbol) => !covered.has(symbol));
       } catch {
+        chartComplete = false;
         fetchErrors.push('my-chart 報價服務無法連線，改試備援來源');
       }
     }
@@ -138,7 +141,10 @@ export function usePrices() {
     }
 
     if (fetchedEntries.length > 0) applyPriceUpdates(fetchedEntries);
-    if (fetchedEntries.length > 0 || cryptoEntries.length > 0) {
+    // Not when stock quotes failed and no fallback covered them: that would
+    // file an old price under today's date.
+    const allStocksQuoted = chartComplete || fetchedEntries.length === staleSymbols.length;
+    if (allStocksQuoted && (fetchedEntries.length > 0 || cryptoEntries.length > 0)) {
       const mergedPrices = { ...pricesRef.current };
       // If nothing re-rendered since the crypto quotes were applied (no
       // stock fetch in between), the ref doesn't have them yet.

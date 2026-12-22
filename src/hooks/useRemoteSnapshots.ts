@@ -1,14 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePortfolio } from '../context/PortfolioContext';
 import { mergeSnapshots } from '../lib/calculations';
 import { REMOTE_SNAPSHOTS_URL } from '../lib/config';
 import { CsvImportError, parseDailyAssetCsv } from '../lib/csv';
 import type { Snapshot } from '../types';
 
-// Module-scoped (not per-component) so it only fetches once per page load
-// even if multiple components mount this hook, matching the pattern used by
-// useFxRate's auto-fetch.
-let hasFetchedOnMount = false;
+// Module-scoped (not per-component) so only one instance fetches even if
+// multiple components mount this hook.
+let lastFetchMs = 0;
+// Refetched while the tab stays open, so that a past day's last in-browser
+// record (possibly taken mid-session) is replaced by the settled closes.
+const REFETCH_INTERVAL_MS = 60 * 60_000;
+
+// Rows recorded before 2026-12-22 used the cost basis for any holding without
+// a quote (every TW one). Value identical to cost means "no price".
+function dropUnpricedSymbols(s: Snapshot): Snapshot {
+  if (!s.symbolValues || !s.symbolCostValues) return s;
+  const costs = s.symbolCostValues;
+  return {
+    ...s,
+    symbolValues: Object.fromEntries(Object.entries(s.symbolValues).filter(([symbol, v]) => v !== costs[symbol])),
+  };
+}
 
 // Pulls in the history recorded by .github/workflows/daily-snapshot.yml
 // (which runs once a day regardless of whether anyone opens the site), plus
@@ -21,20 +34,15 @@ export function useRemoteSnapshots() {
   const [lastRemoteDate, setLastRemoteDate] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
 
-  useEffect(() => {
-    if (hasFetchedOnMount) return;
-    hasFetchedOnMount = true;
+  const latest = useRef({ settings, mergeRemoteSnapshots });
+  latest.current = { settings, mergeRemoteSnapshots };
 
-    (async () => {
-      // Combine both remote sources into one array with plain function calls
-      // — not two separate calls into the context's mergeRemoteSnapshots —
-      // before ever touching React state. mergeRemoteSnapshots is a closure
-      // captured once when this effect was created (empty dep array), so it
-      // always closes over whatever `snapshots` was at that first render; a
-      // second call from the same effect body would merge against that same
-      // stale snapshot instead of the first call's result, silently
-      // discarding most of what the first merge just added. Merging locally
-      // first and calling into the context exactly once sidesteps that.
+  useEffect(() => {
+    const run = async () => {
+      if (document.hidden || Date.now() - lastFetchMs < REFETCH_INTERVAL_MS) return;
+      lastFetchMs = Date.now();
+      const { settings } = latest.current;
+      // Both sources are combined first so the context merges exactly once.
       let combinedRemote: Snapshot[] = [];
 
       // Every outcome here gets reported. This used to fail silently — a
@@ -78,7 +86,7 @@ export function useRemoteSnapshots() {
           // Those have to be dropped rather than merged: remote snapshots win
           // over local ones for past dates, so a null total doesn't just fail
           // to help — it blanks out a day the Sheet has a real value for.
-          const remote = Array.isArray(raw) ? raw.filter((s) => Number.isFinite(s.totalValue)) : [];
+          const remote = Array.isArray(raw) ? raw.filter((s) => Number.isFinite(s.totalValue)).map(dropUnpricedSymbols) : [];
           if (remote.length > 0) {
             // The Sheet wins on any date both cover. It replays the whole
             // 交易紀錄 ledger *and* the 現金帳戶 balances for every calendar
@@ -98,10 +106,17 @@ export function useRemoteSnapshots() {
 
       if (combinedRemote.length > 0) {
         console.info(`遠端快照合併：送出 ${combinedRemote.length} 天（Sheet + GitHub Action）`);
-        mergeRemoteSnapshots(combinedRemote);
+        latest.current.mergeRemoteSnapshots(combinedRemote);
       }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    };
+
+    run();
+    const timer = setInterval(run, REFETCH_INTERVAL_MS / 4);
+    document.addEventListener('visibilitychange', run);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', run);
+    };
   }, []);
 
   return { lastRemoteDate, checked };

@@ -47,7 +47,12 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-async function fetchWorker(yahooSymbols: string[]): Promise<Record<string, WorkerQuote>> {
+interface WorkerResult {
+  quotes: Record<string, WorkerQuote>;
+  failed: boolean; // at least one batch didn't come back
+}
+
+async function fetchWorker(yahooSymbols: string[]): Promise<WorkerResult> {
   const batches: string[][] = [];
   for (let i = 0; i < yahooSymbols.length; i += MAX_SYMBOLS_PER_REQUEST) {
     batches.push(yahooSymbols.slice(i, i + MAX_SYMBOLS_PER_REQUEST));
@@ -61,7 +66,12 @@ async function fetchWorker(yahooSymbols: string[]): Promise<Record<string, Worke
   );
   const ok = results.filter((r) => r.status === 'fulfilled');
   if (batches.length > 0 && ok.length === 0) throw new Error('my-chart worker unreachable');
-  return Object.assign({}, ...ok.map((r) => r.value));
+  return { quotes: Object.assign({}, ...ok.map((r) => r.value)), failed: ok.length < batches.length };
+}
+
+// "No such symbol", as opposed to a temporary failure.
+function isNotFound(quote: WorkerQuote | undefined): boolean {
+  return quote?.error !== undefined && /404|no data|not found/i.test(quote.error);
 }
 
 // Yahoo sometimes omits a recent day's bar for a symbol, which would turn the
@@ -86,48 +96,116 @@ export function toQuote(bars: { t: number; c: number }[], summary?: SummaryEntry
   return { price, changePercent: prev ? (price / prev - 1) * 100 : undefined };
 }
 
+// Which of a TW code's candidates worked, so the once-a-minute refresh
+// doesn't re-ask for the wrong suffix every time.
+const resolvedCandidate = new Map<string, string>();
+
+export interface ChartQuotesResult {
+  entries: PriceEntry[];
+  // False when something failed temporarily, i.e. a missing symbol might just
+  // be down rather than unknown. Callers must not record a snapshot then: it
+  // would file an old price under today's date.
+  complete: boolean;
+}
+
 // Regular-session price: live during trading hours, otherwise the latest
 // close. The worker's pre/post/overnight price (`ext`) is deliberately not
 // used, so valuations and daily snapshots stay on official prices.
 // Symbols without a quote are simply absent; throws if the worker is down.
 export async function fetchChartQuotes(
   items: { symbol: string; assetClass?: AssetClass }[],
-): Promise<PriceEntry[]> {
+): Promise<ChartQuotesResult> {
+  const entries: PriceEntry[] = [];
+  let complete = true;
+  let pending = items
+    .map(({ symbol, assetClass }) => {
+      const candidates = yahooCandidates(symbol, assetClass);
+      const known = candidates.find((c) => c === resolvedCandidate.get(symbol));
+      return { symbol, candidates: known ? [known] : candidates };
+    })
+    .filter((p) => p.candidates.length > 0);
+  if (pending.length === 0) return { entries, complete };
   const summaryPromise = fetchJson<Record<string, SummaryEntry>>(SUMMARY_URL).catch(
     (): Record<string, SummaryEntry> => ({}),
   );
-  const entries: PriceEntry[] = [];
-  let pending = items
-    .map(({ symbol, assetClass }) => ({ symbol, candidates: yahooCandidates(symbol, assetClass) }))
-    .filter((p) => p.candidates.length > 0);
 
   while (pending.length > 0) {
-    let quotes: Record<string, WorkerQuote>;
+    let result: WorkerResult;
     try {
-      quotes = await fetchWorker(Array.from(new Set(pending.map((p) => p.candidates[0]))));
+      result = await fetchWorker(Array.from(new Set(pending.map((p) => p.candidates[0]))));
     } catch (err) {
-      if (entries.length > 0) break; // the .TWO retry failed; keep the first round's quotes
-      throw err;
+      if (entries.length === 0) throw err;
+      return { entries, complete: false }; // the .TWO retry failed; keep the first round's quotes
     }
+    if (result.failed) complete = false;
     const summary = await summaryPromise;
     const updatedAt = new Date().toISOString();
     const next: typeof pending = [];
     for (const { symbol, candidates } of pending) {
       const [candidate, ...rest] = candidates;
-      const bars = quotes[candidate]?.bars ?? [];
+      const workerQuote = result.quotes[candidate];
+      const bars = workerQuote?.bars ?? [];
       const quote = bars.length > 0 ? toQuote(bars, summary[candidate]) : undefined;
-      if (quote) entries.push({ symbol, ...quote, updatedAt });
+      if (quote) {
+        entries.push({ symbol, ...quote, updatedAt });
+        resolvedCandidate.set(symbol, candidate);
+      } else if (workerQuote && !isNotFound(workerQuote)) complete = false;
       else if (rest.length > 0) next.push({ symbol, candidates: rest });
     }
     pending = next;
   }
-  return entries;
+  return { entries, complete };
 }
 
 export async function fetchChartFxRates(): Promise<{ usdToTwd?: number; jpyToTwd?: number }> {
-  const quotes = await fetchWorker(['TWD=X', 'JPYTWD=X']);
+  const { quotes } = await fetchWorker(['TWD=X', 'JPYTWD=X']);
   return {
     usdToTwd: toQuote(quotes['TWD=X']?.bars ?? [])?.price,
     jpyToTwd: toQuote(quotes['JPYTWD=X']?.bars ?? [])?.price,
   };
+}
+
+export type DailyBar = { t: number; c: number };
+
+// Dated daily closes for one Yahoo symbol: my-chart's static history, with the
+// worker's last few days on top. Used by the daily snapshot script, which has
+// to know which day a price belongs to rather than just "the latest".
+async function fetchDailyBars(yahooSymbol: string): Promise<DailyBar[]> {
+  const file = yahooSymbol.replace(/[^A-Za-z0-9.-]/g, '_');
+  const [history, live] = await Promise.all([
+    // Most symbols my-chart doesn't track simply 404 here.
+    fetchJson<{ bars: DailyBar[] }>(`https://jaake01.github.io/my-chart/data/${file}.json`)
+      .then((doc) => doc.bars)
+      .catch((): DailyBar[] => []),
+    fetchWorker([yahooSymbol]).then(({ quotes }) => {
+      const quote = quotes[yahooSymbol];
+      if (quote?.bars) return quote.bars;
+      if (isNotFound(quote)) return [];
+      throw new Error(`${yahooSymbol}: ${quote?.error ?? 'no response'}`);
+    }),
+  ]);
+  const byDay = new Map<number, number>();
+  for (const bar of [...history, ...live]) byDay.set(bar.t, bar.c);
+  return Array.from(byDay, ([t, c]) => ({ t, c })).sort((a, b) => a.t - b.t);
+}
+
+export async function fetchDailyBarsFor(symbol: string, assetClass?: AssetClass): Promise<DailyBar[]> {
+  for (const candidate of yahooCandidates(symbol, assetClass)) {
+    const bars = await fetchDailyBars(candidate);
+    if (bars.length > 0) return bars;
+  }
+  return [];
+}
+
+export function fetchUsdToTwdBars(): Promise<DailyBar[]> {
+  return fetchDailyBars('TWD=X');
+}
+
+// The close that was current at the end of `date` (YYYY-MM-DD): that day's own
+// bar, or the last one before it for weekends/holidays. Never a later day's.
+const MAX_CLOSE_AGE_MS = 15 * 86_400_000; // longest holiday closure (農曆年), with room for thinly traded ETNs
+export function closeOn(bars: DailyBar[], date: string, maxAgeMs = MAX_CLOSE_AGE_MS): number | undefined {
+  const day = Date.parse(`${date}T00:00:00Z`);
+  const bar = bars.filter((b) => b.t <= day).at(-1);
+  return bar && day - bar.t <= maxAgeMs ? bar.c : undefined;
 }

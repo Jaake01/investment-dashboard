@@ -5,9 +5,8 @@ import { fetchTwelveDataQuote } from '../lib/priceProviders/twelvedata';
 import { PriceFetchError } from '../lib/priceProviders/errors';
 import { activeApiKeyFor } from '../types';
 
-// Manual-only, like usePrices.ts: the FX rate is fetched solely by the
-// 「立即刷新報價」 button (RefreshControl), alongside prices. Comes from
-// my-chart's quote worker; Twelve Data (if a key is set) is the fallback.
+// Fetched by the 「立即刷新報價」 button (RefreshControl) and once a minute by
+// useQuoteAutoRefresh. Comes from my-chart's quote worker; for the button, Twelve Data (if a key is set) is the fallback.
 export function useFxRate() {
   const { settings, fxRate, setFxRate } = usePortfolio();
   const [isRefreshing, setIsRefreshing] = useState(false);

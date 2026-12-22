@@ -106,6 +106,9 @@ export function computeHoldingsWithinClass(metrics: HoldingMetrics[]): Allocatio
   return Array.from(map.values()).sort((a, b) => b.value - a.value);
 }
 
+// UTC on purpose: one UTC day holds both that day's TW close (05:30 UTC) and
+// US close (20:00-21:00 UTC), matching the 每日資產數據 Sheet's date labels.
+// The label changes at 08:00 台灣時間.
 export function todayDateString(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -239,6 +242,13 @@ export function computeDayChangeInGainPct(
   return todayGainPct - previousGainPct;
 }
 
+// The 每日資產數據 Sheet has no per-symbol values, so letting its row replace
+// one that does would erase each holding's 較昨日. Keep them from the loser.
+function withSymbolValues(winner: Snapshot, loser: Snapshot | undefined): Snapshot {
+  if (winner.symbolValues || !loser?.symbolValues) return winner;
+  return { ...winner, symbolValues: loser.symbolValues, symbolCostValues: loser.symbolCostValues };
+}
+
 // Merges the daily-automated history (fetched from the "data" branch, see
 // useRemoteSnapshots) with locally recorded snapshots. Local wins on a date
 // collision, since a manual "刷新報價" click is a more deliberate record
@@ -246,7 +256,7 @@ export function computeDayChangeInGainPct(
 export function mergeSnapshots(local: Snapshot[], remote: Snapshot[]): Snapshot[] {
   const byDate = new Map<string, Snapshot>();
   for (const s of remote) byDate.set(s.date, s);
-  for (const s of local) byDate.set(s.date, s);
+  for (const s of local) byDate.set(s.date, withSymbolValues(s, byDate.get(s.date)));
   return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -270,7 +280,7 @@ export function mergeSnapshotsPreferRemoteExceptToday(local: Snapshot[], remote:
     // that hadn't refreshed prices yet — dropping the newest point off the
     // trend chart even though a remote source had it.
     if (s.date === today && byDate.has(today)) continue;
-    byDate.set(s.date, s);
+    byDate.set(s.date, withSymbolValues(s, byDate.get(s.date)));
   }
   return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
 }

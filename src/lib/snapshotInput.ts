@@ -12,7 +12,7 @@ import {
 import { computeCashLedgerTwdTotal } from './cashLedger';
 
 // Today's snapshot from the given prices — shared by the manual refresh
-// (usePrices) and the once-a-minute crypto refresh (useCryptoAutoRefresh), so
+// (usePrices) and the once-a-minute refresh (useQuoteAutoRefresh), so
 // 趨勢圖/較昨日 follow whichever updated last. Null when there's no USD/TWD
 // rate yet (the total can't be expressed in TWD).
 export function buildSnapshotInput(

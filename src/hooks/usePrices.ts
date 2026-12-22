@@ -4,6 +4,8 @@ import { getProvider, PriceFetchError } from '../lib/priceProviders';
 import { CsvImportError } from '../lib/csv';
 import { fetchPriceHistorySheet, lookupQuote } from '../lib/priceHistorySheet';
 import { fetchBinanceQuotes } from '../lib/binanceQuotes';
+import { fetchChartQuotes } from '../lib/chartQuotes';
+import { looksLikeTwSymbol } from '../lib/symbolClass';
 import { buildSnapshotInput } from '../lib/snapshotInput';
 import { useFxRate } from './useFxRate';
 import { activeApiKeyFor, type PriceEntry } from '../types';
@@ -22,9 +24,10 @@ function sleep(ms: number) {
 }
 
 // The 「立即刷新報價」 button (RefreshControl): fetches every holding's quote
-// once and records today's snapshot. Stocks only update here — they spend
-// Twelve Data/Finnhub credits. Crypto comes from Binance (free, no key), both
-// here and once a minute in the background (useCryptoAutoRefresh).
+// once and records today's snapshot. Stocks come from my-chart's quote worker,
+// with the 股價歷史 Sheet (TW only) and Twelve Data/Finnhub as fallbacks;
+// crypto from Binance. Both also refresh once a minute in the background
+// (useQuoteAutoRefresh), without the fallbacks.
 export function usePrices() {
   const { holdings, settings, prices, cashBalances, applyPriceUpdates, recordCurrentSnapshot } = usePortfolio();
   const { effectiveUsdToTwd, effectiveJpyToTwd } = useFxRate();
@@ -32,7 +35,7 @@ export function usePrices() {
   const [errors, setErrors] = useState<string[]>([]);
   // A refresh can run for minutes (Twelve Data pacing); by the time it
   // records the snapshot, crypto has likely moved on (applied right away
-  // below, and by useCryptoAutoRefresh every minute). Reading prices through
+  // below, and by useQuoteAutoRefresh every minute). Reading prices through
   // this ref picks those up instead of the click-time `prices`.
   const pricesRef = useRef(prices);
   pricesRef.current = prices;
@@ -70,18 +73,37 @@ export function usePrices() {
       }
     }
 
-    // TW quotes via the GAS-maintained 股價歷史 Sheet take priority for any
-    // symbol it covers — Finnhub/Twelve Data's free tiers don't reliably
-    // cover TWSE. Matched by symbol, not assetClass, since a TW high-dividend
-    // ETF/bond fund someone tracks under 現金 instead of 台股 is still the
-    // same TW-listed symbol the sheet quotes. Anything the sheet doesn't
-    // cover falls through to the provider.
     let remainingSymbols = staleSymbols;
-    if (settings.priceHistorySheetUrl.trim()) {
+    let chartComplete = true;
+    if (remainingSymbols.length > 0) {
+      try {
+        const { entries, complete } = await fetchChartQuotes(
+          remainingSymbols.map((symbol) => ({
+            symbol,
+            assetClass: holdings.find((h) => h.symbol.trim() === symbol)?.assetClass,
+          })),
+        );
+        chartComplete = complete;
+        fetchedEntries.push(...entries);
+        const covered = new Set(entries.map((e) => e.symbol));
+        remainingSymbols = remainingSymbols.filter((symbol) => !covered.has(symbol));
+      } catch {
+        chartComplete = false;
+        fetchErrors.push('my-chart 報價服務無法連線，改試備援來源');
+      }
+    }
+
+    // Fallback for TW symbols: the GAS-maintained 股價歷史 Sheet, since
+    // Finnhub/Twelve Data's free tiers don't reliably cover TWSE. Never used
+    // for US symbols: it's written once a day (~06:36 台灣時間), so until then
+    // its latest row is still the close before last. Matched by symbol, not
+    // assetClass, since a TW high-dividend ETF tracked under 現金 is still
+    // TW-listed.
+    if (settings.priceHistorySheetUrl.trim() && remainingSymbols.some(looksLikeTwSymbol)) {
       try {
         const twQuotes = await fetchPriceHistorySheet(settings.priceHistorySheetUrl);
-        remainingSymbols = staleSymbols.filter((symbol) => {
-          const quote = lookupQuote(twQuotes, symbol);
+        remainingSymbols = remainingSymbols.filter((symbol) => {
+          const quote = looksLikeTwSymbol(symbol) ? lookupQuote(twQuotes, symbol) : undefined;
           if (quote !== undefined) {
             fetchedEntries.push({ symbol, price: quote.price, changePercent: quote.changePercent, updatedAt: new Date().toISOString() });
             return false;
@@ -97,9 +119,9 @@ export function usePrices() {
       const provider = getProvider(settings.priceProvider);
       const apiKey = activeApiKeyFor(settings);
       if (!provider) {
-        fetchErrors.push('請先在設定中選擇報價來源，或設定股價歷史 Sheet');
+        fetchErrors.push(`${remainingSymbols.join('、')}：抓不到報價，且未設定備援報價來源`);
       } else if (!apiKey.trim()) {
-        fetchErrors.push('請先在設定中輸入 API key');
+        fetchErrors.push(`${remainingSymbols.join('、')}：抓不到報價，且備援報價來源未填 API key`);
       } else {
         const delay = REQUEST_DELAY_MS[provider.id] ?? 1000;
         for (let i = 0; i < remainingSymbols.length; i++) {
@@ -119,7 +141,10 @@ export function usePrices() {
     }
 
     if (fetchedEntries.length > 0) applyPriceUpdates(fetchedEntries);
-    if (fetchedEntries.length > 0 || cryptoEntries.length > 0) {
+    // Not when stock quotes failed and no fallback covered them: that would
+    // file an old price under today's date.
+    const allStocksQuoted = chartComplete || fetchedEntries.length === staleSymbols.length;
+    if (allStocksQuoted && (fetchedEntries.length > 0 || cryptoEntries.length > 0)) {
       const mergedPrices = { ...pricesRef.current };
       // If nothing re-rendered since the crypto quotes were applied (no
       // stock fetch in between), the ref doesn't have them yet.

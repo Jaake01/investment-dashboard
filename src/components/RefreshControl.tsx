@@ -2,7 +2,7 @@ import { usePrices } from '../hooks/usePrices';
 import { useFxRate } from '../hooks/useFxRate';
 import { useCashLedger } from '../hooks/useCashLedger';
 import { usePortfolio } from '../context/PortfolioContext';
-import type { CryptoAutoRefreshState } from '../hooks/useCryptoAutoRefresh';
+import type { QuoteAutoRefreshState } from '../hooks/useQuoteAutoRefresh';
 
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
@@ -12,11 +12,10 @@ function formatTime(iso: string): string {
 // than inside any one card — refreshing prices isn't specific to 總覽, and
 // this way it's reachable without switching tabs. Used to live inline in
 // SettingsPanel; moved out so it doesn't require opening 設定 first.
-export function RefreshControl({ cryptoRefresh }: { cryptoRefresh: CryptoAutoRefreshState }) {
-  const { prices, holdings } = usePortfolio();
+export function RefreshControl({ autoRefresh, historyError }: { autoRefresh: QuoteAutoRefreshState; historyError: string }) {
+  const { prices } = usePortfolio();
   const {
     refreshFxRate,
-    canAutoFetch: canAutoFetchFx,
     updatedAt: fxUpdatedAt,
     isRefreshing: isFxRefreshing,
     error: fxError,
@@ -33,39 +32,37 @@ export function RefreshControl({ cryptoRefresh }: { cryptoRefresh: CryptoAutoRef
   // throws the exact same message for both the price loop and the FX rate
   // (both hit Twelve Data), which would otherwise double up here even
   // though priceErrors is already deduped within itself.
-  const refreshErrors = Array.from(new Set([...priceErrors, fxError, cashLedgerError, cryptoRefresh.error].filter((e): e is string => Boolean(e))));
+  const refreshErrors = Array.from(new Set([...priceErrors, fxError, cashLedgerError, autoRefresh.error, historyError].filter((e): e is string => Boolean(e))));
 
   const handleRefreshAll = async () => {
-    await Promise.all([refreshPrices(), canAutoFetchFx ? refreshFxRate() : Promise.resolve(), refreshCashLedger()]);
+    await Promise.all([refreshPrices(), refreshFxRate(), refreshCashLedger()]);
   };
 
   // "最後刷新時間" — the most recent of any price entry's own timestamp
   // (see usePrices.ts's applyPriceUpdates) and the FX rate's, rather than a
   // separate tracked field: (unlike a timestamp set only here) survives a page reload since prices/
   // fxRate are themselves persisted to localStorage.
-  // Crypto is excluded: it refreshes itself every minute (shown on its own
-  // line below), which would make this label meaningless for the stocks/FX
-  // that only update on this button.
-  const cryptoSymbols = new Set(holdings.filter((h) => h.assetClass === 'crypto').map((h) => h.symbol.trim()));
+  // Only shown before the once-a-minute refresh has something to say.
   const priceTimestamps = Object.values(prices)
-    .filter((p) => !cryptoSymbols.has(p.symbol))
     .map((p) => new Date(p.updatedAt).getTime())
     .filter((t) => Number.isFinite(t));
   const lastRefreshedMs = Math.max(...priceTimestamps, fxUpdatedAt ? new Date(fxUpdatedAt).getTime() : -Infinity);
-  const lastRefreshedLabel = Number.isFinite(lastRefreshedMs) ? new Date(lastRefreshedMs).toLocaleTimeString('zh-TW') : null;
+  const lastRefreshedLabel = Number.isFinite(lastRefreshedMs) ? new Date(lastRefreshedMs).toLocaleString('zh-TW') : null;
 
   return (
     <div className="refresh-control">
       <button className="btn btn-primary" onClick={handleRefreshAll} disabled={isAnyRefreshing}>
         {isAnyRefreshing ? '刷新中…' : '立即刷新報價'}
       </button>
-      <span className="last-refreshed-label">{lastRefreshedLabel ? `最後刷新：${lastRefreshedLabel}` : '尚未刷新過'}</span>
-      {cryptoRefresh.enabled && (
-        <span className={`live-stream-label ${cryptoRefresh.lastUpdatedAt && !cryptoRefresh.error ? 'live-stream-live' : ''}`}>
+      {!autoRefresh.lastUpdatedAt && (
+        <span className="last-refreshed-label">{lastRefreshedLabel ? `最後刷新：${lastRefreshedLabel}` : '尚未刷新過'}</span>
+      )}
+      {autoRefresh.enabled && (
+        <span className={`live-stream-label ${autoRefresh.lastUpdatedAt && !autoRefresh.error ? 'live-stream-live' : ''}`}>
           <span className="live-stream-dot" aria-hidden="true" />
-          {cryptoRefresh.lastUpdatedAt
-            ? `加密貨幣每分鐘更新：${formatTime(cryptoRefresh.lastUpdatedAt)}`
-            : '加密貨幣每分鐘更新：讀取中…'}
+          {autoRefresh.lastUpdatedAt
+            ? `每分鐘自動更新：${formatTime(autoRefresh.lastUpdatedAt)}`
+            : '每分鐘自動更新：讀取中…'}
         </span>
       )}
       {refreshErrors.length > 0 && (

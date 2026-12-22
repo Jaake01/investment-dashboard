@@ -106,6 +106,9 @@ export function computeHoldingsWithinClass(metrics: HoldingMetrics[]): Allocatio
   return Array.from(map.values()).sort((a, b) => b.value - a.value);
 }
 
+// UTC on purpose: one UTC day holds both that day's TW close (05:30 UTC) and
+// US close (20:00-21:00 UTC), matching the 每日資產數據 Sheet's date labels.
+// The label changes at 08:00 台灣時間.
 export function todayDateString(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -239,40 +242,20 @@ export function computeDayChangeInGainPct(
   return todayGainPct - previousGainPct;
 }
 
-// Merges the daily-automated history (fetched from the "data" branch, see
-// useRemoteSnapshots) with locally recorded snapshots. Local wins on a date
-// collision, since a manual "刷新報價" click is a more deliberate record
-// than the scheduled run for that same day.
-export function mergeSnapshots(local: Snapshot[], remote: Snapshot[]): Snapshot[] {
-  const byDate = new Map<string, Snapshot>();
-  for (const s of remote) byDate.set(s.date, s);
-  for (const s of local) byDate.set(s.date, s);
-  return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+// The 每日資產數據 Sheet has no per-symbol values, so each
+// holding's 較昨日 needs them filled in from the GitHub Action's row.
+export function withSymbolValues(winner: Snapshot, loser: Snapshot | undefined): Snapshot {
+  if (winner.symbolValues || !loser?.symbolValues) return winner;
+  return { ...winner, symbolValues: loser.symbolValues, symbolCostValues: loser.symbolCostValues };
 }
 
-// Same idea as mergeSnapshots, but with the priority flipped for every date
-// except today: remote (the daily-snapshot Action + 每日資產數據 Sheet,
-// see useRemoteSnapshots) wins for any past date, and local only wins for
-// today. A locally-recorded snapshot for a past date is frozen forever the
-// moment it's written — there's no "refresh yesterday's price" action that
-// would ever update it — so an old local record made before a bug fix (or
-// before cost tracking existed at all) stays wrong permanently unless
-// something newer is allowed to override it. Today's local record is the
-// exception: it's recomputed on every price refresh and is the only source
-// with the 現金帳戶 cash-ledger balance folded in, so it stays authoritative
-// for as long as it's still today.
-export function mergeSnapshotsPreferRemoteExceptToday(local: Snapshot[], remote: Snapshot[], today: string): Snapshot[] {
-  const byDate = new Map<string, Snapshot>();
-  for (const s of local) byDate.set(s.date, s);
-  for (const s of remote) {
-    // Today's exception only applies when there actually is a local record to
-    // prefer. Skipping remote unconditionally left today blank on any browser
-    // that hadn't refreshed prices yet — dropping the newest point off the
-    // trend chart even though a remote source had it.
-    if (s.date === today && byDate.has(today)) continue;
-    byDate.set(s.date, s);
-  }
-  return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+// The loaded history plus today's in-memory record, which is newer than any
+// remote row for today. No other local day survives: past days are whatever
+// the remote history says.
+export function replaceHistory(current: Snapshot[], history: Snapshot[], today: string): Snapshot[] {
+  const live = current.find((s) => s.date === today);
+  const next = live ? [...history.filter((s) => s.date !== today), live] : [...history];
+  return next.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 // USDC is treated as 1:1 with USD, so both convert via the same USD/TWD rate.

@@ -4,6 +4,7 @@ import type { PriceEntry } from '../types';
 // generous per-IP weight limit), so crypto can refresh every minute without
 // touching Twelve Data credits.
 const BINANCE_TICKER_URL = 'https://data-api.binance.vision/api/v3/ticker/24hr';
+const BINANCE_KLINES_URL = 'https://data-api.binance.vision/api/v3/klines';
 
 // Stablecoins are pinned at ~1 against USDT, and USDT itself has no USDT pair.
 const SKIP_SYMBOLS = new Set(['USDT', 'USDC', 'FDUSD', 'DAI', 'TUSD', 'BUSD', 'USD']);
@@ -15,6 +16,18 @@ export function binanceBaseSymbol(symbol: string): string | null {
   const base = symbol.trim().toUpperCase().split('/')[0];
   if (!/^[A-Z0-9]{2,15}$/.test(base) || SKIP_SYMBOLS.has(base)) return null;
   return base;
+}
+
+// Dated daily closes (UTC days) for one crypto holding, for the daily snapshot
+// script. Empty when Binance has no USDT pair for it.
+export async function fetchBinanceDailyBars(symbol: string): Promise<{ t: number; c: number }[]> {
+  const base = binanceBaseSymbol(symbol);
+  if (!base) return [];
+  const response = await fetch(`${BINANCE_KLINES_URL}?symbol=${base}USDT&interval=1d&limit=10`);
+  if (response.status === 400) return [];
+  if (!response.ok) throw new Error(`Binance HTTP ${response.status}`);
+  const rows = (await response.json()) as [number, string, string, string, string][];
+  return rows.map((row) => ({ t: row[0], c: Number(row[4]) }));
 }
 
 interface TickerResponse {

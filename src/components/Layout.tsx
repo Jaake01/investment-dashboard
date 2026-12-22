@@ -11,7 +11,7 @@ import { SettingsPanel } from './SettingsPanel';
 import { useAutoSync } from '../hooks/useAutoSync';
 import { useCashLedger } from '../hooks/useCashLedger';
 import { useRemoteSnapshots } from '../hooks/useRemoteSnapshots';
-import { useCryptoAutoRefresh } from '../hooks/useCryptoAutoRefresh';
+import { useQuoteAutoRefresh } from '../hooks/useQuoteAutoRefresh';
 import { usePortfolio } from '../context/PortfolioContext';
 
 type Page = 'overview' | 'realized' | 'settings';
@@ -21,17 +21,17 @@ export function Layout() {
   const { settings } = usePortfolio();
 
   // Mounted here (not just inside SettingsPanel) so Sheet auto-sync, the
-  // cash-ledger refresh and the remote daily-snapshot merge all run as soon as
+  // cash-ledger refresh and the history load all run as soon as
   // the app loads, regardless of which tab is open — Layout is always
   // mounted, SettingsPanel isn't. Each hook dedupes its own background
   // behavior across multiple mounted instances, so SettingsPanel can still
-  // call these itself for its status display. Prices/FX are manual-only
-  // (RefreshControl), so usePrices isn't mounted here — except crypto, which
-  // also refreshes once a minute from Binance (no API key, no quota).
+  // call these itself for its status display. Quotes and FX
+  // refresh once a minute (free sources, no quota); the button in
+  // RefreshControl does the same on demand, plus the fallback sources.
   useAutoSync();
   useCashLedger();
-  useRemoteSnapshots();
-  const cryptoRefresh = useCryptoAutoRefresh();
+  const history = useRemoteSnapshots();
+  const autoRefresh = useQuoteAutoRefresh();
 
   // 'system' leaves no data-theme attribute set, so the OS-driven
   // prefers-color-scheme media query in index.css takes over naturally.
@@ -72,7 +72,7 @@ export function Layout() {
           </nav>
           {/* Same row as the tab buttons (not the title above) — visible on
               every page, not just 總覽, since refreshing isn't tab-specific. */}
-          <RefreshControl cryptoRefresh={cryptoRefresh} />
+          <RefreshControl autoRefresh={autoRefresh} historyError={history.error} />
         </div>
       </header>
       <main className="app-main">
@@ -87,7 +87,7 @@ export function Layout() {
           </>
         )}
         {page === 'realized' && <RealizedGains />}
-        {page === 'settings' && <SettingsPanel />}
+        {page === 'settings' && <SettingsPanel history={history} />}
       </main>
     </div>
   );

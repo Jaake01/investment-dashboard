@@ -52,9 +52,9 @@ export interface Settings {
   finnhubApiKey: string;
   twelveDataApiKey: string;
   // Optional: CSV published from the GAS-maintained "股價歷史" Google Sheet
-  // tab (symbol/date/close), for TW stock quotes — Finnhub/Twelve Data's free
-  // tiers don't reliably cover TWSE. Takes priority over priceProvider for
-  // tw_stock holdings. Used to be a separate tab with a live GOOGLEFINANCE
+  // tab (symbol/date/close). Fallback for TW symbols my-chart's quote worker
+  // (lib/chartQuotes.ts) can't quote; tried before priceProvider, whose free
+  // tiers don't reliably cover TWSE. Used to be a separate tab with a live GOOGLEFINANCE
   // formula, but that only recalculates when the sheet is opened, so it went
   // stale silently; 股價歷史 is written by a scheduled trigger instead, so
   // it's only ever as stale as "days since the trigger last ran".
@@ -67,8 +67,8 @@ export interface Settings {
   // Optional: CSV published from a "每日資產數據" Google Sheet tab — computed
   // from the 交易紀錄 ledger plus historical GOOGLEFINANCE prices by an
   // external Apps Script, so it can backfill history from further back than
-  // the daily-snapshot GitHub Action has been running. Merged into the same
-  // `snapshots` history as that Action's data (see useRemoteSnapshots).
+  // the daily-snapshot GitHub Action has been running. The record for all
+  // past days when set (see useRemoteSnapshots).
   dailyAssetSheetUrl: string;
   // 'system' follows the OS/browser prefers-color-scheme; 'light'/'dark' force it.
   theme: Theme;

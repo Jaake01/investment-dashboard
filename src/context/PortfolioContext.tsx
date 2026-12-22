@@ -1,11 +1,11 @@
-import { createContext, useContext, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { FxRate, Holding, ImportedHoldingRow, PriceEntry, Settings, Snapshot, Transaction } from '../types';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { useCloudSync, type SyncStatus } from '../hooks/useCloudSync';
 import { storageKey } from '../lib/storage';
 import { newId } from '../lib/id';
 import { recordSnapshot, type SnapshotInput } from '../hooks/useSnapshots';
-import { mergeSnapshotsPreferRemoteExceptToday, todayDateString } from '../lib/calculations';
+import { replaceHistory, todayDateString } from '../lib/calculations';
 import { DEFAULT_SHEET_URL } from '../lib/config';
 
 // Pre-filled with the owner's own published sheet so the dashboard connects
@@ -46,7 +46,7 @@ interface PortfolioContextValue {
   applyPriceUpdates: (entries: PriceEntry[]) => void;
   setCashBalances: (balances: Record<string, number>) => void;
   recordCurrentSnapshot: (input: SnapshotInput) => void;
-  mergeRemoteSnapshots: (remote: Snapshot[]) => void;
+  setSnapshotHistory: (remote: Snapshot[]) => void;
   setFxRate: (rate: FxRate) => void;
   setTransactions: (transactions: Transaction[]) => void;
 }
@@ -82,7 +82,10 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     return merged;
   }, [storedSettings]);
   const [prices, setPrices] = useLocalStorage<Record<string, PriceEntry>>(storageKey('prices'), {});
-  const [snapshots, setSnapshots] = useLocalStorage<Snapshot[]>(storageKey('snapshots'), []);
+  // In memory only, never persisted or synced: past days are read from the
+  // 每日資產數據 Sheet on every load (useRemoteSnapshots), today is computed
+  // from live quotes. A stored copy could only ever go stale or conflict.
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [fxRate, setFxRateState] = useLocalStorage<FxRate | null>(storageKey('fxRate'), null);
   // Local-only, like fxRate/prices — re-fetched from the cash ledger sheet on
   // load rather than synced to the cloud, since it's a cheap derived value.
@@ -93,20 +96,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   // (see RealizedGains.tsx / processTransactions).
   const [transactions, setTransactionsState] = useLocalStorage<Transaction[]>(storageKey('transactions'), []);
 
-  const cloudSync = useCloudSync({ holdings, setHoldings, settings, setSettingsState, snapshots, setSnapshots });
-
-  // Snapshot writes have to survive being interleaved. Two of them run
-  // asynchronously and finish minutes apart: useRemoteSnapshots merges the
-  // 每日資產數據 Sheet as soon as it downloads, while a price refresh sleeps
-  // 8s between quotes and only then records today's snapshot. Computing the
-  // next array from a `snapshots` captured at render time made whichever
-  // finished last overwrite the other wholesale — the Sheet's months of
-  // history kept vanishing behind a price refresh that started before it
-  // landed. The setters below therefore all derive from `prev`. This ref is
-  // only for the cloud-push diffs, which just need "what did we have a moment
-  // ago" and are idempotent upserts anyway.
-  const snapshotsRef = useRef(snapshots);
-  snapshotsRef.current = snapshots;
+  const cloudSync = useCloudSync({ holdings, setHoldings, settings, setSettingsState });
 
   const value = useMemo<PortfolioContextValue>(() => ({
     holdings,
@@ -206,15 +196,10 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
 
     recordCurrentSnapshot: (input) => {
       setSnapshots((prev) => recordSnapshot(prev, input));
-      cloudSync.pushSnapshot({ date: todayDateString(), ...input });
     },
 
-    mergeRemoteSnapshots: (remote) => {
-      const priorDates = new Set(snapshotsRef.current.map((s) => s.date));
-      setSnapshots((prev) => mergeSnapshotsPreferRemoteExceptToday(prev, remote, todayDateString()));
-      for (const s of remote) {
-        if (!priorDates.has(s.date)) cloudSync.pushSnapshot(s);
-      }
+    setSnapshotHistory: (remote) => {
+      setSnapshots((prev) => replaceHistory(prev, remote, todayDateString()));
     },
 
     setFxRate: (rate) => {

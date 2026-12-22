@@ -9,16 +9,13 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import type { Holding, Snapshot, SyncableSettings } from '../types';
+import type { Holding, SyncableSettings } from '../types';
 
 // Firestore's hard limit per writeBatch().
 const BATCH_LIMIT = 500;
 
 function holdingsCollection(uid: string) {
   return collection(db, 'users', uid, 'holdings');
-}
-function snapshotsCollection(uid: string) {
-  return collection(db, 'users', uid, 'snapshots');
 }
 function settingsDocRef(uid: string) {
   return doc(db, 'users', uid, 'settings', 'main');
@@ -54,10 +51,6 @@ export function subscribeHoldings(uid: string, cb: (changes: DocChange<Holding>[
   return subscribeCollection<Holding>(uid, holdingsCollection, cb);
 }
 
-export function subscribeSnapshots(uid: string, cb: (changes: DocChange<Snapshot>[]) => void): Unsubscribe {
-  return subscribeCollection<Snapshot>(uid, snapshotsCollection, cb);
-}
-
 export function subscribeSettings(
   uid: string,
   cb: (data: SyncableSettings | null, isLocalEcho: boolean) => void,
@@ -79,15 +72,11 @@ export async function writeSettingsDoc(uid: string, settings: SyncableSettings):
   await setDoc(settingsDocRef(uid), settings);
 }
 
-export async function writeSnapshotDoc(uid: string, snapshot: Snapshot): Promise<void> {
-  await setDoc(doc(db, 'users', uid, 'snapshots', snapshot.date), snapshot);
-}
-
 async function batchUpsert<T extends { }>(
   uid: string,
   items: T[],
   docIdFor: (item: T) => string,
-  subcollection: 'holdings' | 'snapshots',
+  subcollection: 'holdings',
 ): Promise<void> {
   for (let i = 0; i < items.length; i += BATCH_LIMIT) {
     const batch = writeBatch(db);
@@ -101,10 +90,6 @@ async function batchUpsert<T extends { }>(
 
 export function batchUpsertHoldings(uid: string, holdings: Holding[]): Promise<void> {
   return batchUpsert(uid, holdings, (h) => h.id, 'holdings');
-}
-
-export function batchUpsertSnapshots(uid: string, snapshots: Snapshot[]): Promise<void> {
-  return batchUpsert(uid, snapshots, (s) => s.date, 'snapshots');
 }
 
 export async function deleteHoldingDocsBatch(uid: string, ids: string[]): Promise<void> {

@@ -67,8 +67,8 @@ export interface Settings {
   // Optional: CSV published from a "每日資產數據" Google Sheet tab — computed
   // from the 交易紀錄 ledger plus historical GOOGLEFINANCE prices by an
   // external Apps Script, so it can backfill history from further back than
-  // the daily-snapshot GitHub Action has been running. Merged into the same
-  // `snapshots` history as that Action's data (see useRemoteSnapshots).
+  // the daily-snapshot GitHub Action has been running. The record for all
+  // past days when set (see useRemoteSnapshots).
   dailyAssetSheetUrl: string;
   // 'system' follows the OS/browser prefers-color-scheme; 'light'/'dark' force it.
   theme: Theme;

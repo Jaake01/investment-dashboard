@@ -12,7 +12,7 @@ function formatTime(iso: string): string {
 // than inside any one card — refreshing prices isn't specific to 總覽, and
 // this way it's reachable without switching tabs. Used to live inline in
 // SettingsPanel; moved out so it doesn't require opening 設定 first.
-export function RefreshControl({ autoRefresh }: { autoRefresh: QuoteAutoRefreshState }) {
+export function RefreshControl({ autoRefresh, historyError }: { autoRefresh: QuoteAutoRefreshState; historyError: string }) {
   const { prices } = usePortfolio();
   const {
     refreshFxRate,
@@ -32,7 +32,7 @@ export function RefreshControl({ autoRefresh }: { autoRefresh: QuoteAutoRefreshS
   // throws the exact same message for both the price loop and the FX rate
   // (both hit Twelve Data), which would otherwise double up here even
   // though priceErrors is already deduped within itself.
-  const refreshErrors = Array.from(new Set([...priceErrors, fxError, cashLedgerError, autoRefresh.error].filter((e): e is string => Boolean(e))));
+  const refreshErrors = Array.from(new Set([...priceErrors, fxError, cashLedgerError, autoRefresh.error, historyError].filter((e): e is string => Boolean(e))));
 
   const handleRefreshAll = async () => {
     await Promise.all([refreshPrices(), refreshFxRate(), refreshCashLedger()]);

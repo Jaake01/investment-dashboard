@@ -21,7 +21,7 @@ export function Layout() {
   const { settings } = usePortfolio();
 
   // Mounted here (not just inside SettingsPanel) so Sheet auto-sync, the
-  // cash-ledger refresh and the remote daily-snapshot merge all run as soon as
+  // cash-ledger refresh and the history load all run as soon as
   // the app loads, regardless of which tab is open — Layout is always
   // mounted, SettingsPanel isn't. Each hook dedupes its own background
   // behavior across multiple mounted instances, so SettingsPanel can still
@@ -30,7 +30,7 @@ export function Layout() {
   // RefreshControl does the same on demand, plus the fallback sources.
   useAutoSync();
   useCashLedger();
-  useRemoteSnapshots();
+  const history = useRemoteSnapshots();
   const autoRefresh = useQuoteAutoRefresh();
 
   // 'system' leaves no data-theme attribute set, so the OS-driven
@@ -72,7 +72,7 @@ export function Layout() {
           </nav>
           {/* Same row as the tab buttons (not the title above) — visible on
               every page, not just 總覽, since refreshing isn't tab-specific. */}
-          <RefreshControl autoRefresh={autoRefresh} />
+          <RefreshControl autoRefresh={autoRefresh} historyError={history.error} />
         </div>
       </header>
       <main className="app-main">
@@ -87,7 +87,7 @@ export function Layout() {
           </>
         )}
         {page === 'realized' && <RealizedGains />}
-        {page === 'settings' && <SettingsPanel />}
+        {page === 'settings' && <SettingsPanel history={history} />}
       </main>
     </div>
   );

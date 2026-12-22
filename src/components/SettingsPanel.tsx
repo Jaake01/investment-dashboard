@@ -7,7 +7,7 @@ import { PRICE_PROVIDERS } from '../lib/priceProviders';
 import { useFxRate } from '../hooks/useFxRate';
 import { useAutoSync } from '../hooks/useAutoSync';
 import { useCashLedger } from '../hooks/useCashLedger';
-import { useRemoteSnapshots } from '../hooks/useRemoteSnapshots';
+import type { RemoteSnapshotsState } from '../hooks/useRemoteSnapshots';
 import { activeApiKeyFor, type ImportedHoldingRow, type PriceProviderId, type Theme } from '../types';
 
 const SYNC_STATUS_LABELS: Record<string, string> = {
@@ -21,17 +21,17 @@ const THEME_OPTIONS: { value: Theme; label: string }[] = [
   { value: 'system', label: '系統' },
 ];
 
-export function SettingsPanel() {
+export function SettingsPanel({ history }: { history: RemoteSnapshotsState }) {
   const { settings, setSettings, replaceHoldingsFromImport, mergeHoldingsFromImport, setTransactions, syncStatus, syncError } =
     usePortfolio();
   const { user, loading: authLoading, signInError, signInWithGoogle, signOutUser } = useAuth();
-  // Price/FX refresh is manual-only and lives in RefreshControl (header),
+  // Price/FX refresh lives in useQuoteAutoRefresh and RefreshControl (header),
   // which shows its own errors — this instance of useFxRate is only for the
   // rate/status display below.
   const { effectiveUsdToTwd, effectiveJpyToTwd, updatedAt: fxUpdatedAt } = useFxRate();
   const { error: autoSyncError } = useAutoSync();
   const { error: cashLedgerError } = useCashLedger();
-  const { lastRemoteDate, checked: remoteChecked } = useRemoteSnapshots();
+  const { lastRemoteDate, checked: remoteChecked, error: historyError } = history;
 
   const [importError, setImportError] = useState('');
   const [isImporting, setIsImporting] = useState(false);
@@ -80,7 +80,7 @@ export function SettingsPanel() {
                 使用 Google 登入
               </button>
               <p className="settings-hint">
-                登入後，持股清單、設定（API key 除外）與歷史趨勢會同步到你的 Google 帳號，其他裝置登入同一個帳號即可看到一致的資料。不登入完全不影響現有功能，資料只存在這台裝置。
+                登入後，持股清單、設定（API key 除外）會同步到你的 Google 帳號（歷史趨勢直接從 Google Sheet 讀取，不另外儲存），其他裝置登入同一個帳號即可看到一致的資料。不登入完全不影響現有功能，資料只存在這台裝置。
               </p>
               {signInError && <p className="form-error">{signInError}</p>}
             </>
@@ -227,10 +227,10 @@ export function SettingsPanel() {
       <div className="settings-group">
         <h3>每日資產數據 Sheet（選填）</h3>
         <p className="settings-hint">
-          每日快照目前只從設定這個功能之後才開始累積歷史。想要更早的走勢，可以用 Apps Script
-          依照「交易紀錄」分頁＋歷史股價（GOOGLEFINANCE）回算出每一天的市值與成本，寫進新分頁「每日資產數據」。
-          「檔案 → 共用 → 發布到網路」，只選這個分頁、格式選 CSV，把產生的網址貼在下方。這份資料只用來補早期歷史，
-          跟每天自動記錄的快照有重疊的日期一律以自動快照為準。
+          歷史趨勢與「較昨日」的唯一來源，每次開啟網頁都直接從這裡讀取，瀏覽器不另存歷史資料；今天的數字則用即時報價當場計算。
+          由 Apps Script 每天依照「交易紀錄」分頁＋歷史股價算出每一天的市值與成本。
+          「檔案 → 共用 → 發布到網路」，只選「每日資產數據」分頁、格式選 CSV，把產生的網址貼在下方。
+          沒有填網址時，才會改用 GitHub Actions 的每日記錄（不含現金帳戶餘額）。
         </p>
         <div className="settings-row">
           <input
@@ -240,6 +240,7 @@ export function SettingsPanel() {
             onChange={(e) => setSettings({ dailyAssetSheetUrl: e.target.value })}
           />
         </div>
+        {historyError && <p className="form-error">{historyError}</p>}
       </div>
 
       <div className="settings-group">
@@ -259,8 +260,7 @@ export function SettingsPanel() {
       <div className="settings-group">
         <h3>每日自動記錄</h3>
         <p className="settings-hint">
-          GitHub Actions 每天會在背景自動記錄一次資產快照，不需要打開網站，讓「較昨日」跟持倉圖的漲跌%
-          即使好幾天沒開網站也能對比到正確的前一筆紀錄。
+          GitHub Actions 每天會在背景記錄一次每檔個股的收盤市值，不需要打開網站，供持倉圖的個股「較昨日」使用（Sheet 沒有個股欄位）。
           {remoteChecked
             ? lastRemoteDate
               ? `目前最新的自動記錄日期：${lastRemoteDate}。`

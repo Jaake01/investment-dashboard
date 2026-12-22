@@ -195,7 +195,7 @@ export function TrendChart() {
         </div>
       </div>
       {validPointCount < 2 ? (
-        <p className="empty-state">刷新報價後會記錄每日快照，累積至少 2 筆這個類別的資料即可看到趨勢圖。</p>
+        <p className="empty-state">歷史資料讀取中，或「每日資產數據」Sheet 裡這個類別還不到 2 天的資料。</p>
       ) : (
         <ResponsiveContainer width="100%" height={220}>
           <AreaChart data={points}>
@@ -233,7 +233,7 @@ export function TrendChart() {
 
       <h3 className="subchart-title">{gainSeriesLabel}損益走勢</h3>
       {validGainCount < 2 ? (
-        <p className="empty-state">刷新報價後會記錄每日損益%快照，累積至少 2 筆這個類別的資料即可看到走勢圖。</p>
+        <p className="empty-state">歷史資料讀取中，或「每日資產數據」Sheet 裡這個類別還不到 2 天的資料。</p>
       ) : (
         <ResponsiveContainer width="100%" height={160}>
           <LineChart data={gainChartData}>

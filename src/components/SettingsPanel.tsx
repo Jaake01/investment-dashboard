@@ -28,7 +28,7 @@ export function SettingsPanel() {
   // Price/FX refresh is manual-only and lives in RefreshControl (header),
   // which shows its own errors — this instance of useFxRate is only for the
   // rate/status display below.
-  const { canAutoFetch: canAutoFetchFx, effectiveUsdToTwd, effectiveJpyToTwd, updatedAt: fxUpdatedAt } = useFxRate();
+  const { effectiveUsdToTwd, effectiveJpyToTwd, updatedAt: fxUpdatedAt } = useFxRate();
   const { error: autoSyncError } = useAutoSync();
   const { error: cashLedgerError } = useCashLedger();
   const { lastRemoteDate, checked: remoteChecked } = useRemoteSnapshots();
@@ -156,7 +156,7 @@ export function SettingsPanel() {
       </div>
 
       <div className="settings-group">
-        <h3>即時報價 API</h3>
+        <h3>備援報價 API（選填）</h3>
         <div className="settings-row">
           <select
             value={settings.priceProvider}
@@ -181,20 +181,20 @@ export function SettingsPanel() {
           />
         </div>
         <p className="settings-hint">
-          每個報價來源會分開記住自己的 API key，切換來源不會遺失另一個已經填過的 key。Key 僅儲存在你的瀏覽器 localStorage，不會傳送到除報價來源以外的任何地方。加密貨幣報價來自 Binance（免費、不需 key），每分鐘自動更新一次，按「立即刷新報價」時也會更新；股票報價與匯率只會在按下頁首的「立即刷新報價」時更新，不會自動刷新、不會額外消耗額度——選擇 Twelve Data 時，那顆按鈕也會一併刷新美元/台幣、日圓/台幣匯率；有設定現金帳戶 Sheet 網址時也會一併重新讀取現金餘額。
+          股票與匯率報價來自自己的 my-chart 報價服務（Yahoo Finance，免費、不需 key），盤中是即時價、收盤後是最新收盤價；這裡的 API 只有在抓不到時才會用到，可以選「不使用」。每個報價來源會分開記住自己的 API key，切換來源不會遺失另一個已經填過的 key。Key 僅儲存在你的瀏覽器 localStorage，不會傳送到除報價來源以外的任何地方。加密貨幣報價來自 Binance（免費、不需 key），每分鐘自動更新一次，按「立即刷新報價」時也會更新；股票報價與美元/台幣、日圓/台幣匯率只會在按下頁首的「立即刷新報價」時更新；有設定現金帳戶 Sheet 網址時也會一併重新讀取現金餘額。
         </p>
         {cashLedgerError && <p className="form-error">現金帳戶讀取失敗：{cashLedgerError}</p>}
       </div>
 
       <div className="settings-group">
-        <h3>台股報價（股價歷史，選填）</h3>
+        <h3>台股備援報價（股價歷史，選填）</h3>
         <p className="settings-hint">
-          Finnhub／Twelve Data 的免費方案都不保證能查到台股（TWSE）即時報價。這裡改用「每日資產數據」GAS 自己維護的
+          my-chart 報價服務抓不到台股時的備援（Finnhub／Twelve Data 的免費方案都不保證能查到台股）。使用「每日資產數據」GAS 自己維護的
           「股價歷史」分頁（symbol／date／close）當免費資料來源——同一份資料，不用另外再開一個 GOOGLEFINANCE
           即時公式的分頁：那種公式只有 Sheet 被打開或編輯時才會重新計算，長時間沒人開著看就會悄悄停在舊值，看起來
           像即時報價、其實是死的。股價歷史是排程觸發器主動寫進去的，不依賴 Sheet 有沒有被打開，缺點是只有「收盤價」，
           不是真正的盤中報價。「檔案 → 共用 → 發布到網路」，只選「股價歷史」這個分頁、格式選 CSV，把產生的網址貼在
-          下方。設定後，台股報價一律優先從這裡讀取。
+          下方。
         </p>
         <div className="settings-row">
           <input
@@ -253,7 +253,6 @@ export function SettingsPanel() {
           {effectiveJpyToTwd === null
             ? '尚未取得日圓/台幣匯率。'
             : `目前：1 JPY = ${effectiveJpyToTwd} TWD（即時 API${fxUpdatedAt ? `，${new Date(fxUpdatedAt).toLocaleTimeString('zh-TW')} 更新` : ''}）`}
-          {!canAutoFetchFx && '　需選擇 Twelve Data 並填入 API key 才能取得匯率。'}
         </p>
       </div>
 

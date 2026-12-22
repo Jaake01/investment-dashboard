@@ -52,9 +52,9 @@ export interface Settings {
   finnhubApiKey: string;
   twelveDataApiKey: string;
   // Optional: CSV published from the GAS-maintained "股價歷史" Google Sheet
-  // tab (symbol/date/close), for TW stock quotes — Finnhub/Twelve Data's free
-  // tiers don't reliably cover TWSE. Takes priority over priceProvider for
-  // tw_stock holdings. Used to be a separate tab with a live GOOGLEFINANCE
+  // tab (symbol/date/close). Fallback for TW symbols my-chart's quote worker
+  // (lib/chartQuotes.ts) can't quote; tried before priceProvider, whose free
+  // tiers don't reliably cover TWSE. Used to be a separate tab with a live GOOGLEFINANCE
   // formula, but that only recalculates when the sheet is opened, so it went
   // stale silently; 股價歷史 is written by a scheduled trigger instead, so
   // it's only ever as stale as "days since the trigger last ran".

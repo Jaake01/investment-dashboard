@@ -16,7 +16,6 @@ export function RefreshControl({ cryptoRefresh }: { cryptoRefresh: CryptoAutoRef
   const { prices, holdings } = usePortfolio();
   const {
     refreshFxRate,
-    canAutoFetch: canAutoFetchFx,
     updatedAt: fxUpdatedAt,
     isRefreshing: isFxRefreshing,
     error: fxError,
@@ -36,7 +35,7 @@ export function RefreshControl({ cryptoRefresh }: { cryptoRefresh: CryptoAutoRef
   const refreshErrors = Array.from(new Set([...priceErrors, fxError, cashLedgerError, cryptoRefresh.error].filter((e): e is string => Boolean(e))));
 
   const handleRefreshAll = async () => {
-    await Promise.all([refreshPrices(), canAutoFetchFx ? refreshFxRate() : Promise.resolve(), refreshCashLedger()]);
+    await Promise.all([refreshPrices(), refreshFxRate(), refreshCashLedger()]);
   };
 
   // "最後刷新時間" — the most recent of any price entry's own timestamp

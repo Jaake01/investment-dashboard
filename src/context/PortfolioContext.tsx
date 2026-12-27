@@ -1,29 +1,17 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { FxRate, Holding, ImportedHoldingRow, PriceEntry, Settings, Snapshot, Transaction } from '../types';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { useCloudSync, type SyncStatus } from '../hooks/useCloudSync';
-import { storageKey } from '../lib/storage';
+import type { Backup } from '../lib/backup';
+import { todayDateString } from '../lib/dates';
+import { createDemoData, isDemo } from '../lib/demo';
+import { mergeImportedHoldings } from '../lib/holdings';
 import { newId } from '../lib/id';
-import { recordSnapshot, type SnapshotInput } from '../hooks/useSnapshots';
-import { replaceHistory, todayDateString } from '../lib/calculations';
-import { DEFAULT_SHEET_URL } from '../lib/config';
-
-// Pre-filled with the owner's own published sheet so the dashboard connects
-// automatically on first load without requiring the URL to be pasted in
-// manually. This sheet is already public (anyone with the link can read it
-// via "publish to web"), and since this is a client-only app the built JS
-// bundle is visible to anyone who opens the deployed site regardless, so
-// there's no meaningful confidentiality being traded away here.
-const DEFAULT_SETTINGS: Settings = {
-  sheetUrl: DEFAULT_SHEET_URL,
-  priceProvider: 'none',
-  finnhubApiKey: '',
-  twelveDataApiKey: '',
-  priceHistorySheetUrl: '',
-  cashLedgerSheetUrl: '',
-  dailyAssetSheetUrl: '',
-  theme: 'system',
-};
+import { buildPortfolioView, snapshotFromView, type PortfolioView } from '../lib/portfolioView';
+import { DEFAULT_SETTINGS, normalizeSettings } from '../lib/settings';
+import { upsertSnapshot, withToday } from '../lib/snapshots';
+import { storageKey } from '../lib/storage';
+import { processTransactions, type ProcessedTransactions } from '../lib/transactions';
 
 export type NewHoldingInput = Omit<Holding, 'id' | 'source'>;
 
@@ -31,205 +19,204 @@ interface PortfolioContextValue {
   holdings: Holding[];
   settings: Settings;
   prices: Record<string, PriceEntry>;
-  snapshots: Snapshot[];
   fxRate: FxRate | null;
+  usdToTwd: number | null;
+  transactions: Transaction[];
+  // Everything below is derived from the above.
+  view: PortfolioView;
+  snapshots: Snapshot[]; // past days, plus today once quotes are fresh
+  processed: ProcessedTransactions; // realized gains etc. from `transactions`
+  localHistory: Snapshot[];
+
   syncStatus: SyncStatus;
   syncError: string | null;
-  cashBalances: Record<string, number>;
-  transactions: Transaction[];
+
   addHolding: (input: NewHoldingInput) => void;
   updateHolding: (id: string, patch: Partial<NewHoldingInput>) => void;
   deleteHolding: (id: string) => void;
-  replaceHoldingsFromImport: (rows: ImportedHoldingRow[]) => void;
-  mergeHoldingsFromImport: (rows: ImportedHoldingRow[]) => void;
+  restoreHolding: (holding: Holding) => void;
   setSettings: (patch: Partial<Settings>) => void;
-  applyPriceUpdates: (entries: PriceEntry[]) => void;
-  setCashBalances: (balances: Record<string, number>) => void;
-  recordCurrentSnapshot: (input: SnapshotInput) => void;
-  setSnapshotHistory: (remote: Snapshot[]) => void;
-  setFxRate: (rate: FxRate) => void;
-  setTransactions: (transactions: Transaction[]) => void;
+  restoreBackup: (backup: Backup) => void;
+
+  // For the data sync (DataSyncContext) only.
+  applySheet: (rows: ImportedHoldingRow[], transactions: Transaction[] | null) => void;
+  applyQuotes: (entries: PriceEntry[], fxRate: FxRate | null, complete: boolean) => void;
+  applyCashBalances: (balances: Record<string, number>) => void;
+  applyHistory: (history: Snapshot[]) => void;
 }
 
 const PortfolioContext = createContext<PortfolioContextValue | null>(null);
 
+const demo = isDemo ? createDemoData() : null;
+
 export function PortfolioProvider({ children }: { children: ReactNode }) {
-  const [holdings, setHoldings] = useLocalStorage<Holding[]>(storageKey('holdings'), []);
-  const [storedSettings, setSettingsState] = useLocalStorage<Settings>(storageKey('settings'), DEFAULT_SETTINGS);
-  // Merge with defaults on every read: localStorage may hold a Settings object
-  // saved by an older version of the app that's missing fields added since
-  // (e.g. priceHistorySheetUrl) — reading those as `undefined` instead of '' broke
-  // every `.trim()` call on them. This self-heals regardless of what's stored.
-  const settings = useMemo<Settings>(() => {
-    // One-time migration: versions before the per-provider key split stored a
-    // single shared `apiKey` regardless of which provider was selected. Move
-    // it into whichever provider it currently belongs to — then drop the
-    // legacy field entirely rather than leaving it in `settings`, since the
-    // next setSettings() call spreads `settings` back into storage; keeping
-    // it around would make it resurface and get misapplied again the next
-    // time the provider changes (it doesn't track *which* provider it was
-    // originally saved for, so re-checking it against a later provider
-    // choice would silently reassign a stale key to the wrong one).
-    const { apiKey: legacyApiKey, ...rest } = storedSettings as Partial<Settings> & { apiKey?: string };
-    const merged: Settings = { ...DEFAULT_SETTINGS, ...rest };
-    if (legacyApiKey) {
-      if (merged.priceProvider === 'finnhub' && !merged.finnhubApiKey) {
-        merged.finnhubApiKey = legacyApiKey;
-      } else if (merged.priceProvider === 'twelvedata' && !merged.twelveDataApiKey) {
-        merged.twelveDataApiKey = legacyApiKey;
-      }
-    }
-    return merged;
-  }, [storedSettings]);
-  const [prices, setPrices] = useLocalStorage<Record<string, PriceEntry>>(storageKey('prices'), {});
-  // In memory only, never persisted or synced: past days are read from the
-  // 每日資產數據 Sheet on every load (useRemoteSnapshots), today is computed
-  // from live quotes. A stored copy could only ever go stale or conflict.
-  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
-  const [fxRate, setFxRateState] = useLocalStorage<FxRate | null>(storageKey('fxRate'), null);
-  // Local-only, like fxRate/prices — re-fetched from the cash ledger sheet on
-  // load rather than synced to the cloud, since it's a cheap derived value.
-  const [cashBalances, setCashBalancesState] = useLocalStorage<Record<string, number>>(storageKey('cashBalances'), {});
-  // Local-only, same as cashBalances — a full mirror of whatever the 交易紀錄
-  // sheet currently contains, re-fetched (and wholesale replaced) on every
-  // sync rather than synced to the cloud itself. Used to derive 已實現損益
-  // (see RealizedGains.tsx / processTransactions).
-  const [transactions, setTransactionsState] = useLocalStorage<Transaction[]>(storageKey('transactions'), []);
+  const persist = demo === null;
+  const [holdings, setHoldings] = useLocalStorage<Holding[]>(storageKey('holdings'), demo?.holdings ?? [], persist);
+  const [storedSettings, setStoredSettings] = useLocalStorage<Settings>(
+    storageKey('settings'),
+    demo?.settings ?? DEFAULT_SETTINGS,
+    persist,
+  );
+  // Normalized on every read: storage may hold settings saved by an older
+  // version that are missing fields added since.
+  const settings = useMemo(() => normalizeSettings(storedSettings), [storedSettings]);
+  const [prices, setPrices] = useLocalStorage<Record<string, PriceEntry>>(storageKey('prices'), demo?.prices ?? {}, persist);
+  const [fxRate, setFxRate] = useLocalStorage<FxRate | null>(storageKey('fxRate'), demo?.fxRate ?? null, persist);
+  // Mirrors of the 現金帳戶 and 交易紀錄 Sheets, replaced wholesale on every
+  // sync. Local only: any device can re-read them.
+  const [cashBalances, setCashBalances] = useLocalStorage<Record<string, number>>(
+    storageKey('cashBalances'),
+    demo?.cashBalances ?? {},
+    persist,
+  );
+  const [transactions, setTransactions] = useLocalStorage<Transaction[]>(storageKey('transactions'), demo?.transactions ?? [], persist);
+  // In memory only: past days are read from the history source on every load.
+  // A stored copy could only ever go stale or conflict with it.
+  const [remoteHistory, setRemoteHistory] = useState<Snapshot[]>(demo?.history ?? []);
+  // The exception — with no history source configured, this browser's own
+  // record of each day it was open is all there is.
+  const [localHistory, setLocalHistory] = useLocalStorage<Snapshot[]>(storageKey('localHistory'), [], persist);
+  // The day `prices` are known to be current for. Until then there's no point
+  // for today: yesterday's prices would be filed under today's date.
+  const [quotesDate, setQuotesDate] = useState<string | null>(demo ? todayDateString() : null);
 
-  const cloudSync = useCloudSync({ holdings, setHoldings, settings, setSettingsState });
+  const clearSheetData = useCallback(() => {
+    setTransactions([]);
+    setCashBalances({});
+    setRemoteHistory([]);
+    setLocalHistory([]);
+  }, [setTransactions, setCashBalances, setLocalHistory]);
 
-  const value = useMemo<PortfolioContextValue>(() => ({
+  const cloudSync = useCloudSync({
     holdings,
-    settings,
-    prices,
-    snapshots,
-    fxRate,
-    cashBalances,
-    transactions,
-    syncStatus: cloudSync.syncStatus,
-    syncError: cloudSync.syncError,
-
-    addHolding: (input) => {
-      const holding: Holding = { ...input, id: newId(), source: 'manual' };
-      setHoldings((prev) => [...prev, holding]);
-      cloudSync.pushHolding(holding);
-    },
-
-    updateHolding: (id, patch) => {
-      const current = holdings.find((h) => h.id === id);
-      setHoldings((prev) => prev.map((h) => (h.id === id ? { ...h, ...patch } : h)));
-      if (current) cloudSync.pushHolding({ ...current, ...patch });
-    },
-
-    deleteHolding: (id) => {
-      setHoldings((prev) => prev.filter((h) => h.id !== id));
-      cloudSync.pushHoldingDelete(id);
-    },
-
-    replaceHoldingsFromImport: (rows) => {
-      const next: Holding[] = rows.map((row) => ({
-        id: newId(),
-        symbol: row.symbol,
-        name: row.name,
-        shares: row.shares,
-        avgCost: row.avgCost,
-        assetClass: row.assetClass,
-        source: 'import',
-      }));
-      const removedIds = holdings.map((h) => h.id);
-      setHoldings(next);
-      cloudSync.pushHoldingsReplace(next, removedIds);
-    },
-
-    mergeHoldingsFromImport: (rows) => {
-      const importedSymbols = new Set(rows.map((row) => row.symbol));
-      // A fully-sold position (0 remaining shares) is correctly omitted from
-      // `rows` by aggregateHoldingsFromTransactions — without this, it would
-      // never get removed here, since the loop below only adds/updates
-      // symbols present in `rows`, and the position would linger forever
-      // after being sold. Manually-added holdings are never touched by an
-      // import sync, sold-out or not.
-      const stale = holdings.filter((h) => h.source === 'import' && !importedSymbols.has(h.symbol));
-      const staleIds = new Set(stale.map((h) => h.id));
-      const next = holdings.filter((h) => !staleIds.has(h.id));
-      for (const row of rows) {
-        const existingIndex = next.findIndex((h) => h.symbol === row.symbol);
-        if (existingIndex >= 0) {
-          next[existingIndex] = {
-            ...next[existingIndex],
-            shares: row.shares,
-            avgCost: row.avgCost,
-            assetClass: row.assetClass,
-            name: row.name ?? next[existingIndex].name,
-          };
-        } else {
-          next.push({
-            id: newId(),
-            symbol: row.symbol,
-            name: row.name,
-            shares: row.shares,
-            avgCost: row.avgCost,
-            assetClass: row.assetClass,
-            source: 'import',
-          });
-        }
-      }
-      setHoldings(next);
-      cloudSync.pushHoldingsReplace(next, stale.map((h) => h.id));
-    },
-
-    setSettings: (patch) => {
-      const next = { ...settings, ...patch };
-      setSettingsState(next);
-      cloudSync.pushSettings(next);
-    },
-
-    applyPriceUpdates: (entries) => {
-      setPrices((prev) => {
-        const next = { ...prev };
-        for (const entry of entries) {
-          next[entry.symbol] = entry;
-        }
-        return next;
-      });
-    },
-
-    recordCurrentSnapshot: (input) => {
-      setSnapshots((prev) => recordSnapshot(prev, input));
-    },
-
-    setSnapshotHistory: (remote) => {
-      setSnapshots((prev) => replaceHistory(prev, remote, todayDateString()));
-    },
-
-    setFxRate: (rate) => {
-      setFxRateState(rate);
-    },
-
-    setCashBalances: (balances) => {
-      setCashBalancesState(balances);
-    },
-
-    setTransactions: (next) => {
-      setTransactionsState(next);
-    },
-  }), [
-    holdings,
-    settings,
-    prices,
-    snapshots,
-    fxRate,
-    cashBalances,
-    transactions,
-    cloudSync,
     setHoldings,
-    setSettingsState,
-    setPrices,
-    setSnapshots,
-    setFxRateState,
-    setCashBalancesState,
-    setTransactionsState,
-  ]);
+    settings,
+    setSettings: setStoredSettings,
+    onAccountSwitch: clearSheetData,
+  });
+  // Rebuilt every render; read through a ref so the context value below
+  // doesn't have to change along with it.
+  const cloudRef = useRef(cloudSync);
+  cloudRef.current = cloudSync;
+  const { syncStatus, syncError } = cloudSync;
+
+  const usdToTwd = fxRate?.usdToTwd ?? null;
+  const view = useMemo(
+    () => buildPortfolioView(holdings, prices, cashBalances, fxRate),
+    [holdings, prices, cashBalances, fxRate],
+  );
+  const processed = useMemo(() => processTransactions(transactions), [transactions]);
+
+  const hasHistorySource = demo !== null || Boolean(settings.dailyAssetSheetUrl.trim() || settings.snapshotsUrl.trim());
+  const today = useMemo(
+    () => (quotesDate !== null && quotesDate === todayDateString() ? snapshotFromView(view, usdToTwd, quotesDate) : null),
+    [view, usdToTwd, quotesDate],
+  );
+  const snapshots = useMemo(
+    () => withToday(hasHistorySource ? remoteHistory : localHistory, today),
+    [hasHistorySource, remoteHistory, localHistory, today],
+  );
+  useEffect(() => {
+    if (!hasHistorySource && today) setLocalHistory((prev) => upsertSnapshot(prev, today));
+  }, [hasHistorySource, today, setLocalHistory]);
+
+  const value = useMemo<PortfolioContextValue>(
+    () => ({
+      holdings,
+      settings,
+      prices,
+      fxRate,
+      usdToTwd,
+      transactions,
+      view,
+      snapshots,
+      processed,
+      localHistory,
+      syncStatus,
+      syncError,
+
+      addHolding: (input) => {
+        const holding: Holding = { ...input, id: newId(), source: 'manual' };
+        setHoldings((prev) => [...prev, holding]);
+        cloudRef.current.pushHoldings([holding]);
+      },
+      updateHolding: (id, patch) => {
+        const current = holdings.find((h) => h.id === id);
+        if (!current) return;
+        const updated = { ...current, ...patch };
+        setHoldings((prev) => prev.map((h) => (h.id === id ? updated : h)));
+        cloudRef.current.pushHoldings([updated]);
+      },
+      deleteHolding: (id) => {
+        setHoldings((prev) => prev.filter((h) => h.id !== id));
+        cloudRef.current.pushHoldings([], [id]);
+      },
+      restoreHolding: (holding) => {
+        setHoldings((prev) => [...prev.filter((h) => h.id !== holding.id), holding]);
+        cloudRef.current.pushHoldings([holding]);
+      },
+      setSettings: (patch) => {
+        const next = { ...settings, ...patch };
+        setStoredSettings(next);
+        cloudRef.current.pushSettings(next);
+        // A disconnected Sheet's numbers shouldn't linger in the totals.
+        if (patch.cashLedgerSheetUrl !== undefined && !patch.cashLedgerSheetUrl.trim()) setCashBalances({});
+        if (patch.sheetUrl !== undefined && !patch.sheetUrl.trim()) setTransactions([]);
+        if (patch.dailyAssetSheetUrl !== undefined || patch.snapshotsUrl !== undefined) setRemoteHistory([]);
+      },
+      restoreBackup: (backup) => {
+        const restored = new Set(backup.holdings.map((h) => h.id));
+        const next = { ...settings, ...backup.settings };
+        setHoldings(backup.holdings);
+        setStoredSettings(next);
+        setLocalHistory(backup.localHistory);
+        cloudRef.current.pushHoldings(
+          backup.holdings,
+          holdings.filter((h) => !restored.has(h.id)).map((h) => h.id),
+        );
+        cloudRef.current.pushSettings(next);
+      },
+
+      applySheet: (rows, nextTransactions) => {
+        const { next, changed, removedIds } = mergeImportedHoldings(holdings, rows);
+        if (changed.length + removedIds.length > 0) {
+          setHoldings(next);
+          cloudRef.current.pushHoldings(changed, removedIds);
+        }
+        setTransactions(nextTransactions ?? []);
+      },
+      applyQuotes: (entries, nextFxRate, complete) => {
+        if (entries.length > 0) {
+          setPrices((prev) => ({ ...prev, ...Object.fromEntries(entries.map((e) => [e.symbol, e])) }));
+        }
+        setFxRate(nextFxRate);
+        if (complete) setQuotesDate(todayDateString());
+      },
+      applyCashBalances: setCashBalances,
+      applyHistory: setRemoteHistory,
+    }),
+    [
+      holdings,
+      settings,
+      prices,
+      fxRate,
+      usdToTwd,
+      transactions,
+      view,
+      snapshots,
+      processed,
+      localHistory,
+      syncStatus,
+      syncError,
+      setHoldings,
+      setStoredSettings,
+      setPrices,
+      setFxRate,
+      setCashBalances,
+      setTransactions,
+      setLocalHistory,
+    ],
+  );
 
   return <PortfolioContext.Provider value={value}>{children}</PortfolioContext.Provider>;
 }

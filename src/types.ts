@@ -12,19 +12,13 @@ export const ASSET_CLASS_LABELS: Record<AssetClass, string> = {
   other: '其他',
 };
 
-export type Currency = 'USD' | 'TWD' | 'USDC';
+export type Currency = 'USD' | 'TWD';
 
-export const CURRENCY_LABELS: Record<Currency, string> = {
-  USD: 'USD',
-  TWD: 'TWD',
-  USDC: 'U',
-};
-
-// USDC is a USD-pegged stablecoin, treated as 1:1 with USD for conversion purposes.
+// Crypto is quoted against USDT/USDC, which this app treats as 1:1 with USD.
 export const CURRENCY_FOR_ASSET_CLASS: Record<AssetClass, Currency> = {
   us_stock: 'USD',
   tw_stock: 'TWD',
-  crypto: 'USDC',
+  crypto: 'USD',
   cash: 'TWD',
   other: 'TWD',
 };
@@ -43,6 +37,10 @@ export interface Holding {
 export type PriceProviderId = 'finnhub' | 'twelvedata' | 'none';
 
 export type Theme = 'light' | 'dark' | 'system';
+
+// Which colour means "up": 'red' is the Taiwan/China/Japan convention,
+// 'green' the US/crypto one.
+export type UpColor = 'red' | 'green';
 
 export interface Settings {
   sheetUrl: string;
@@ -70,8 +68,16 @@ export interface Settings {
   // the daily-snapshot GitHub Action has been running. The record for all
   // past days when set (see useRemoteSnapshots).
   dailyAssetSheetUrl: string;
+  // Optional: a snapshots.json written by .github/workflows/daily-snapshot.yml,
+  // used as the history when there is no dailyAssetSheetUrl.
+  snapshotsUrl: string;
   // 'system' follows the OS/browser prefers-color-scheme; 'light'/'dark' force it.
   theme: Theme;
+  upColor: UpColor;
+  // Target share (0-100) per asset class, for the 再平衡 card. Empty = not set.
+  targetAllocation: Partial<Record<AssetClass, number>>;
+  // Total-assets goal in TWD; 0 = not set.
+  goalTwd: number;
 }
 
 // The API key for whichever provider is currently selected.
@@ -83,7 +89,7 @@ export function activeApiKeyFor(settings: Settings): string {
 
 // The API key fields are real secrets — Firestore security rules only gate
 // client access, not the project owner's own Console/admin access, so these
-// three never leave the browser. Everything else in Settings is safe to sync.
+// never leave the browser. Everything else in Settings is safe to sync.
 const NON_SYNCABLE_SETTINGS_KEYS = ['finnhubApiKey', 'twelveDataApiKey'] as const;
 export type SyncableSettings = Omit<Settings, (typeof NON_SYNCABLE_SETTINGS_KEYS)[number]>;
 
@@ -115,12 +121,12 @@ export interface Snapshot {
   date: string;
   totalValue: number; // TWD, whole-portfolio market value (used by the trend chart)
   // Optional because snapshots recorded before cost tracking was added don't
-  // have it — every 較昨日 site falls back to "—" for those, the same way it
-  // already does when there's no previous snapshot at all. Cash-ledger
+  // have it — the 損益 chart and performance figures skip those. Cash-ledger
   // balances count at face value (cost === value), contributing 0% gain.
   totalCost?: number; // TWD, whole-portfolio cost basis
-  classValues?: Partial<Record<AssetClass, number>>; // native currency, per asset class (market value)
-  classCostValues?: Partial<Record<AssetClass, number>>; // native currency, per asset class (cost basis)
+  // Native currency of each class (現金 in TWD, since it can mix currencies).
+  classValues?: Partial<Record<AssetClass, number>>; // market value
+  classCostValues?: Partial<Record<AssetClass, number>>; // cost basis
   symbolValues?: Record<string, number>; // native currency, per holding symbol (market value)
   symbolCostValues?: Record<string, number>; // native currency, per holding symbol (cost basis)
 }

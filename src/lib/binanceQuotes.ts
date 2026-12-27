@@ -19,11 +19,11 @@ export function binanceBaseSymbol(symbol: string): string | null {
 }
 
 // Dated daily closes (UTC days) for one crypto holding, for the daily snapshot
-// script. Empty when Binance has no USDT pair for it.
-export async function fetchBinanceDailyBars(symbol: string): Promise<{ t: number; c: number }[]> {
+// script and the holding detail chart. Empty when Binance has no USDT pair.
+export async function fetchBinanceDailyBars(symbol: string, limit = 10): Promise<{ t: number; c: number }[]> {
   const base = binanceBaseSymbol(symbol);
   if (!base) return [];
-  const response = await fetch(`${BINANCE_KLINES_URL}?symbol=${base}USDT&interval=1d&limit=10`);
+  const response = await fetch(`${BINANCE_KLINES_URL}?symbol=${base}USDT&interval=1d&limit=${limit}`);
   if (response.status === 400) return [];
   if (!response.ok) throw new Error(`Binance HTTP ${response.status}`);
   const rows = (await response.json()) as [number, string, string, string, string][];

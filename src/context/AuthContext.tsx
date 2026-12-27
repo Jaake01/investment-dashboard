@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleProvider, isFirebaseConfigured } from '../lib/firebase';
+import type { User } from 'firebase/auth';
+import { isFirebaseConfigured, loadFirebase } from '../lib/firebase';
 
 interface AuthContextValue {
   user: User | null;
@@ -12,34 +12,60 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+const SIGN_IN_ERRORS: Record<string, string> = {
+  'auth/popup-blocked': '登入視窗被瀏覽器封鎖了，請允許彈出式視窗後再試一次',
+  'auth/network-request-failed': '網路連線失敗，請稍後再試',
+  'auth/unauthorized-domain': '這個網域還沒有加入 Firebase 的授權網域',
+};
+const CANCELLED = new Set(['auth/popup-closed-by-user', 'auth/cancelled-popup-request']);
+
+export function AuthProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+  const active = enabled && isFirebaseConfigured;
   const [user, setUser] = useState<User | null>(null);
-  // Starts false (not true) when Firebase isn't configured — there's no auth
-  // state to wait for, so callers shouldn't see a permanent loading spinner.
-  const [loading, setLoading] = useState(isFirebaseConfigured);
+  // Starts false (not true) when there's no auth state to wait for, so callers
+  // don't see a permanent loading spinner.
+  const [loading, setLoading] = useState(active);
   const [signInError, setSignInError] = useState('');
 
   useEffect(() => {
-    if (!isFirebaseConfigured) return;
-    return onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setLoading(false);
-    });
-  }, []);
+    if (!active) return;
+    let unsubscribe: (() => void) | undefined;
+    let cancelled = false;
+    loadFirebase()
+      .then(({ auth, authInstance }) => {
+        if (cancelled) return;
+        unsubscribe = auth.onAuthStateChanged(authInstance, (nextUser) => {
+          setUser(nextUser);
+          setLoading(false);
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoading(false);
+        setSignInError('登入服務載入失敗，請重新整理頁面');
+      });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [active]);
 
   const signInWithGoogle = async () => {
-    if (!isFirebaseConfigured) return;
+    if (!active) return;
     setSignInError('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      const { auth, authInstance } = await loadFirebase();
+      await auth.signInWithPopup(authInstance, new auth.GoogleAuthProvider());
     } catch (err) {
-      setSignInError(err instanceof Error ? err.message : '登入失敗');
+      const code = (err as { code?: string }).code ?? '';
+      if (!CANCELLED.has(code)) setSignInError(SIGN_IN_ERRORS[code] ?? '登入失敗，請稍後再試');
     }
   };
 
   const signOutUser = async () => {
-    if (!isFirebaseConfigured) return;
-    await signOut(auth);
+    if (!active) return;
+    const { auth, authInstance } = await loadFirebase();
+    await auth.signOut(authInstance);
   };
 
   return (

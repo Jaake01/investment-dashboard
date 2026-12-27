@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
-import { CsvImportError } from './csv';
+import { CsvImportError, fetchCsvText } from './csv';
+import { normalizeDate } from './dates';
 
 export interface TwQuote {
   price: number;
@@ -22,20 +23,11 @@ export interface TwQuote {
 export async function fetchPriceHistorySheet(url: string): Promise<Record<string, TwQuote>> {
   if (!url.trim()) return {};
 
-  let response: Response;
-  try {
-    response = await fetch(url, { cache: 'no-store' });
-  } catch {
-    throw new CsvImportError('無法連線到股價歷史 Sheet');
-  }
-  if (!response.ok) {
-    throw new CsvImportError(`下載股價歷史 Sheet 失敗（HTTP ${response.status}）`);
-  }
-  const text = await response.text();
+  const text = await fetchCsvText(url, '股價歷史 Sheet');
 
   const result = Papa.parse<Record<string, string>>(text, {
     header: true,
-    skipEmptyLines: true,
+    skipEmptyLines: 'greedy',
     transformHeader: (h) => h.trim().toLowerCase(),
   });
   if (result.errors.length > 0) {
@@ -51,9 +43,10 @@ export async function fetchPriceHistorySheet(url: string): Promise<Record<string
   const bySymbol: Record<string, Record<string, number>> = {};
   for (const row of rows) {
     const symbol = (row.symbol ?? '').trim();
-    const date = (row.date ?? '').trim();
-    const close = Number(row.close);
-    if (!symbol || !date || !Number.isFinite(close)) continue;
+    const date = normalizeDate(row.date);
+    // Number('') is 0, which would read as a crash to zero.
+    const close = Number((row.close ?? '').replace(/,/g, ''));
+    if (!symbol || !date || !Number.isFinite(close) || close <= 0) continue;
     (bySymbol[symbol] ??= {})[date] = close;
   }
 

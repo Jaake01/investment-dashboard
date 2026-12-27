@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { packCircles, squarify } from '../src/components/charts/layout';
+import { niceScale } from '../src/components/charts/scale';
+import { createBackup, parseBackup, toCsv } from '../src/lib/backup';
+import { LEGACY_SNAPSHOTS_URL } from '../src/lib/config';
+import { createDemoData } from '../src/lib/demo';
+import { formatCompact, formatMoney, formatPercent, formatPrice, formatShares, toneOf } from '../src/lib/format';
+import { buildPortfolioView } from '../src/lib/portfolioView';
+import { nextFxRate, quoteItemsFor } from '../src/lib/quoteRefresh';
+import { DEFAULT_SETTINGS, normalizeSettings } from '../src/lib/settings';
+import { FX, holding } from './helpers';
+
+describe('formatting', () => {
+  it('writes amounts with a sign that is not lost to rounding', () => {
+    expect(formatMoney(1234.5, 'TWD')).toBe('NT$1,235');
+    expect(formatMoney(-56, 'USD', { signed: true })).toBe('−US$56');
+    expect(formatMoney(-0.2, 'USD', { signed: true })).toBe('US$0');
+  });
+  it('keeps the digits a price needs', () => {
+    expect(formatPrice(0.012345, 'USD')).toBe('US$0.01235');
+    expect(formatPrice(1.105, 'USD')).toBe('US$1.105');
+    expect(formatPrice(182, 'USD')).toBe('US$182.00');
+    expect(formatPrice(2178.83, 'TWD')).toBe('NT$2,178.8');
+    expect(formatPrice(87639.9, 'USD')).toBe('US$87,640');
+  });
+  it('uses 萬 and 億', () => {
+    expect(formatCompact(5_021_000)).toBe('502.1萬');
+    expect(formatCompact(-120_000_000)).toBe('−1.2億');
+  });
+  it('never colours a rounded zero', () => {
+    expect(formatPercent(0.04, 1)).toBe('0.0%');
+    expect(toneOf(0.04, 1)).toBe('flat');
+    expect(toneOf(-0.06, 1)).toBe('down');
+  });
+  it('shows small crypto amounts', () => expect(formatShares(0.00012345, 'crypto')).toBe('0.00012345'));
+});
+
+describe('settings', () => {
+  it('keeps the history of an install from before it was a setting', () => {
+    expect(normalizeSettings({ sheetUrl: 'https://x', theme: 'dark' })).toMatchObject({ snapshotsUrl: LEGACY_SNAPSHOTS_URL, theme: 'dark', upColor: 'red' });
+  });
+  it('starts a new install empty', () => {
+    expect(normalizeSettings({})).toEqual(DEFAULT_SETTINGS);
+    expect(DEFAULT_SETTINGS.sheetUrl).toBe('');
+  });
+  it('moves the old shared API key to its provider', () => {
+    const settings = normalizeSettings({ priceProvider: 'finnhub', apiKey: 'k' });
+    expect(settings.finnhubApiKey).toBe('k');
+    expect(settings).not.toHaveProperty('apiKey');
+  });
+});
+
+describe('backup', () => {
+  const settings = { ...DEFAULT_SETTINGS, finnhubApiKey: 'secret', goalTwd: 5 };
+  const text = createBackup([holding('A', 'us_stock', 1, 2)], settings, [{ date: '2026-01-01', totalValue: 1 }]);
+  it('round-trips without API keys', () => {
+    expect(text).not.toContain('secret');
+    const backup = parseBackup(text);
+    expect(backup.holdings).toEqual([holding('A', 'us_stock', 1, 2)]);
+    expect(backup.settings.goalTwd).toBe(5);
+    expect(backup.localHistory).toHaveLength(1);
+  });
+  it('refuses anything else', () => {
+    expect(() => parseBackup('nope')).toThrow('JSON');
+    expect(() => parseBackup('{}')).toThrow('備份檔');
+    expect(() => parseBackup(text.replace('"shares": 1', '"shares": "x"'))).toThrow('不完整');
+  });
+  it('escapes CSV cells and disarms formulas', () => {
+    expect(toCsv([['a,b', '"q"', '=1+1', -5, null]])).toBe('"a,b","""q""",\'=1+1,-5,');
+  });
+});
+
+describe('quotes', () => {
+  it('asks once per symbol and never for a currency', () => {
+    const items = quoteItemsFor([holding('A', 'us_stock', 1, 1), holding('A', 'us_stock', 2, 1, { id: 'b' }), holding('USD', 'cash', 1, 1), holding('', 'cash', 1, 1)]);
+    expect(items.map((i) => i.symbol)).toEqual(['A']);
+  });
+  it('keeps the last known rate', () => {
+    const result = { entries: [], missing: [], complete: false, errors: [] };
+    expect(nextFxRate(FX, result)).toBe(FX);
+    expect(nextFxRate(FX, { ...result, usdToTwd: 31 })).toMatchObject({ usdToTwd: 31, jpyToTwd: 0.2 });
+    expect(nextFxRate(null, { ...result, jpyToTwd: 0.2 })).toBeNull();
+  });
+});
+
+describe('charts', () => {
+  it('picks round ticks covering the data', () => {
+    expect(niceScale([3, 97], 4)).toMatchObject({ min: 0, max: 100, ticks: [0, 25, 50, 75, 100] });
+    expect(niceScale([-5, -20], 4, true).max).toBe(0);
+    expect(niceScale([], 4).ticks).toHaveLength(2);
+  });
+  it('fills the treemap in proportion', () => {
+    const rects = squarify([50, 30, 20], { x: 0, y: 0, w: 200, h: 100 });
+    expect(rects.map((r) => Math.round(r.w * r.h))).toEqual([10_000, 6_000, 4_000]);
+  });
+  it('packs bubbles without overlap, inside the box', () => {
+    const values = [400, 300, 120, 80, 60, 40, 20, 10, 5, 1];
+    const circles = packCircles(values, values.map((_, i) => i % 3), 3, 358, 340);
+    for (const [i, a] of circles.entries()) {
+      expect(a.x - a.r).toBeGreaterThanOrEqual(-0.01);
+      expect(a.x + a.r).toBeLessThanOrEqual(358.01);
+      expect(a.y - a.r).toBeGreaterThanOrEqual(-0.01);
+      expect(a.y + a.r).toBeLessThanOrEqual(340.01);
+      for (const b of circles.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+    }
+  });
+});
+
+it('demo data is consistent with itself', () => {
+  const demo = createDemoData();
+  const view = buildPortfolioView(demo.holdings, demo.prices, demo.cashBalances, demo.fxRate);
+  expect(view.positions.every((p) => p.priceIsLive)).toBe(true);
+  // Yesterday's point plus today's gain is today's total.
+  expect(demo.history.at(-1)!.totalValue + view.dayGainTwd!).toBeCloseTo(view.totalTwd!, -1);
+});

@@ -1,7 +1,7 @@
 // Runs once a day via .github/workflows/daily-snapshot.yml (schedule
 // trigger) so the portfolio's daily snapshot history gets recorded even on
 // days nobody opens the dashboard in a browser. Reuses the same pure lib
-// functions the React app uses in the browser (src/lib/*, useSnapshots),
+// functions the React app uses in the browser (src/lib/*),
 // just driven from Node instead of a button click.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -9,19 +9,15 @@ import { fetchAndParseSheet } from '../src/lib/csv';
 import { fetchBinanceDailyBars } from '../src/lib/binanceQuotes';
 import { closeOn, fetchDailyBarsFor, fetchUsdToTwdBars, type DailyBar } from '../src/lib/chartQuotes';
 import { processTransactions } from '../src/lib/transactions';
-import {
-  computeClassCostValues,
-  computeClassValues,
-  computeHoldingMetrics,
-  computeSymbolCostValues,
-  computeSymbolValues,
-  computeTotalCostInTwd,
-  computeTotalInTwd,
-} from '../src/lib/calculations';
-import { recordSnapshot } from '../src/hooks/useSnapshots';
-import { DEFAULT_SHEET_URL } from '../src/lib/config';
+import { computeHoldingMetrics, computeSnapshotTotals } from '../src/lib/calculations';
+import { upsertSnapshot } from '../src/lib/snapshots';
 import type { Holding, ImportedHoldingRow, PriceEntry, Snapshot } from '../src/types';
 
+// The 交易紀錄 Sheet to value. Lives here rather than in src/ so it isn't
+// bundled into the deployed site; set the SNAPSHOT_SHEET_URL repo variable to
+// use another one.
+const DEFAULT_SHEET_URL =
+  'https://docs.google.com/spreadsheets/d/e/2PACX-1vTBIuqXFPsT877PFN1HiRva1Uw1pKx681DQJcMSEUymzTdIrKjRyNSmurR-QQ33NFJbw0qE9Auacr7W/pub?output=csv';
 const SHEET_URL = process.env.SNAPSHOT_SHEET_URL?.trim() || DEFAULT_SHEET_URL;
 const OUTPUT_PATH = fileURLToPath(new URL('../public/snapshots.json', import.meta.url));
 const DAY_MS = 86_400_000;
@@ -102,25 +98,12 @@ async function main() {
       continue;
     }
 
-    const metrics = holdings.map((h) => computeHoldingMetrics(h, prices));
-    const totalTwd = computeTotalInTwd(metrics, usdToTwd);
-    if (totalTwd === null) throw new Error(`${date}: could not compute a TWD total.`);
     // Unlike the browser, this script has no access to the 現金帳戶 cash
     // ledger (a separate Sheet), so these totals are holdings-only. The
-    // 每日資產數據 Sheet wins over them for that reason.
-    snapshots = recordSnapshot(
-      snapshots,
-      {
-        totalValue: totalTwd,
-        totalCost: computeTotalCostInTwd(metrics, usdToTwd) ?? undefined,
-        classValues: computeClassValues(metrics),
-        classCostValues: computeClassCostValues(metrics),
-        symbolValues: computeSymbolValues(metrics),
-        symbolCostValues: computeSymbolCostValues(metrics),
-      },
-      date,
-    );
-    console.log(`Recorded snapshot for ${date}: ${totalTwd.toFixed(0)} TWD (${holdings.length} symbols)`);
+    // 每日資產數據 Sheet is preferred over them for that reason.
+    const totals = computeSnapshotTotals(holdings.map((h) => computeHoldingMetrics(h, prices)), usdToTwd);
+    snapshots = upsertSnapshot(snapshots, { date, ...totals });
+    console.log(`Recorded snapshot for ${date}: ${totals.totalValue.toFixed(0)} TWD (${holdings.length} symbols)`);
   }
   writeFileSync(OUTPUT_PATH, `${JSON.stringify(snapshots, null, 2)}\n`);
 }

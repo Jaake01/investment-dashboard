@@ -26,7 +26,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - run: npm ci
@@ -39,6 +39,9 @@ jobs:
 
       - name: Fetch quotes and append today's snapshot
         run: npx tsx scripts/record-daily-snapshot.ts
+        env:
+          # Optional; the script has a default.
+          SNAPSHOT_SHEET_URL: ${{ vars.SNAPSHOT_SHEET_URL }}
 
       - name: Publish snapshots.json to the data branch
         run: |

@@ -1,156 +1,139 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { isFirebaseConfigured } from '../lib/firebase';
-import {
-  batchUpsertHoldings,
-  deleteHoldingDoc,
-  deleteHoldingDocsBatch,
-  subscribeHoldings,
-  subscribeSettings,
-  writeHolding,
-  writeSettingsDoc,
-} from '../lib/firestoreSync';
+import { subscribeHoldings, subscribeSettings, writeHoldingChanges, writeSettingsDoc } from '../lib/firestoreSync';
+import { reconcileWithCloud } from '../lib/holdings';
+import { DEFAULT_SETTINGS, migrateSettings } from '../lib/settings';
+import { loadFromStorage, saveToStorage, storageKey } from '../lib/storage';
 import { toSyncableSettings, type Holding, type Settings } from '../types';
 
 export type SyncStatus = 'offline' | 'idle' | 'syncing' | 'error';
 
 const SETTINGS_PUSH_DEBOUNCE_MS = 800;
+// The account this browser's data was last synced with.
+const LAST_UID_KEY = storageKey('lastUid');
 
 interface UseCloudSyncArgs {
   holdings: Holding[];
   setHoldings: Dispatch<SetStateAction<Holding[]>>;
   settings: Settings;
-  setSettingsState: Dispatch<SetStateAction<Settings>>;
+  setSettings: Dispatch<SetStateAction<Settings>>;
+  // Drops everything else derived from the previous account's Sheets.
+  onAccountSwitch: () => void;
 }
 
-// Layered on top of PortfolioContext's existing localStorage-backed state —
-// signed-out, this hook does nothing (no SDK calls, no listeners). Signed
-// in, it (a) subscribes to this user's Firestore docs and applies remote
-// changes via the same setters PortfolioContext already owns, and (b)
-// exposes push* functions for PortfolioContext's mutators to call after
-// each local change.
-export function useCloudSync({ holdings, setHoldings, settings, setSettingsState }: UseCloudSyncArgs) {
+// Layered on top of PortfolioContext's localStorage-backed state — signed out,
+// this hook does nothing. Signed in, it (a) subscribes to this user's
+// Firestore docs and applies remote changes via the same setters
+// PortfolioContext owns, and (b) exposes push* functions for its mutators.
+export function useCloudSync({ holdings, setHoldings, settings, setSettings, onAccountSwitch }: UseCloudSyncArgs) {
   const { user } = useAuth();
+  const uid = user?.uid;
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('offline');
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  // The subscription callbacks below are set up once per signed-in uid and
-  // must always read the *latest* local state (e.g. for the first-sign-in
-  // reconciliation diff), not whatever it was when the effect ran — hence
-  // refs kept in sync every render rather than closing over the props.
-  const holdingsRef = useRef(holdings);
-  const settingsRef = useRef(settings);
-  holdingsRef.current = holdings;
-  settingsRef.current = settings;
+  // The subscription callbacks are set up once per uid but must read the
+  // latest local state, hence a ref rather than closing over the props.
+  const latest = useRef({ holdings, settings, onAccountSwitch });
+  latest.current = { holdings, settings, onAccountSwitch };
 
   const reportError = (err: unknown) => {
     setSyncStatus('error');
-    setSyncError(err instanceof Error ? err.message : '同步失敗');
+    setSyncError((err as { code?: string }).code === 'permission-denied' ? '沒有存取權限，請重新登入' : '雲端連線失敗，稍後會再試');
   };
 
   useEffect(() => {
-    if (!isFirebaseConfigured || !user) {
+    if (!uid) {
       setSyncStatus('offline');
       setSyncError(null);
       return;
     }
-    const uid = user.uid;
     setSyncStatus('syncing');
     setSyncError(null);
 
+    // Someone else's data is on this browser (they signed out, which keeps
+    // it). It must not be merged into this account.
+    const lastUid = loadFromStorage<string | null>(LAST_UID_KEY, null);
+    const isOtherAccount = lastUid !== null && lastUid !== uid;
+    if (isOtherAccount) {
+      setHoldings([]);
+      setSettings({ ...DEFAULT_SETTINGS, theme: latest.current.settings.theme });
+      latest.current.onAccountSwitch();
+    }
+    saveToStorage(LAST_UID_KEY, uid);
+
     let holdingsReady = false;
     let settingsReady = false;
+    let cancelled = false;
+    const unsubscribers: (() => void)[] = [];
+    const keep = (unsubscribe: () => void) => (cancelled ? unsubscribe() : void unsubscribers.push(unsubscribe));
     const maybeGoIdle = () => {
       if (holdingsReady && settingsReady) setSyncStatus('idle');
     };
 
-    const unsubHoldings = subscribeHoldings(uid, (changes) => {
-      if (!holdingsReady) {
-        // First delivery = the full current cloud collection (every
-        // existing doc arrives as an 'added' change). Union with whatever
-        // is already local rather than overwriting, so a holding added on
-        // this device before its first sign-in doesn't silently vanish.
-        holdingsReady = true;
-        const remoteIds = new Set(changes.map((c) => c.id));
-        const localOnly = holdingsRef.current.filter((h) => !remoteIds.has(h.id));
-        if (localOnly.length > 0) {
-          batchUpsertHoldings(uid, localOnly).catch(reportError);
+    subscribeHoldings(
+      uid,
+      (changes) => {
+        if (cancelled) return;
+        if (!holdingsReady) {
+          // First delivery: every existing doc arrives as an "added" change.
+          holdingsReady = true;
+          const remote = changes.map((c) => c.data).filter((h): h is Holding => h !== null);
+          const local = isOtherAccount ? [] : latest.current.holdings;
+          const { next, toUpload, duplicateIds } = reconcileWithCloud(local, remote);
+          setHoldings(next);
+          if (toUpload.length + duplicateIds.length > 0) writeHoldingChanges(uid, toUpload, duplicateIds).catch(reportError);
+          maybeGoIdle();
+          return;
         }
+        const fromElsewhere = changes.filter((c) => !c.isLocalEcho);
+        if (fromElsewhere.length === 0) return;
         setHoldings((prev) => {
           const byId = new Map(prev.map((h) => [h.id, h]));
-          for (const c of changes) {
+          for (const c of fromElsewhere) {
             if (c.data) byId.set(c.id, c.data);
+            else byId.delete(c.id);
           }
           return Array.from(byId.values());
         });
-        maybeGoIdle();
-        return;
-      }
-      const nonEcho = changes.filter((c) => !c.isLocalEcho);
-      if (nonEcho.length === 0) return;
-      setHoldings((prev) => {
-        const byId = new Map(prev.map((h) => [h.id, h]));
-        for (const c of nonEcho) {
-          if (c.data) byId.set(c.id, c.data);
-          else byId.delete(c.id);
-        }
-        return Array.from(byId.values());
-      });
-    });
+      },
+      reportError,
+    ).then(keep, reportError);
 
-    const unsubSettings = subscribeSettings(uid, (data, isLocalEcho) => {
-      if (!settingsReady) {
+    subscribeSettings(
+      uid,
+      (data, isLocalEcho) => {
+        if (cancelled) return;
+        const isFirst = !settingsReady;
         settingsReady = true;
-        if (data === null) {
-          writeSettingsDoc(uid, toSyncableSettings(settingsRef.current)).catch(reportError);
-        } else {
-          setSettingsState((prev) => ({ ...prev, ...data }));
+        if (data && !isLocalEcho) setSettings((prev) => ({ ...prev, ...migrateSettings(data) }));
+        else if (isFirst && !data) {
+          const own = isOtherAccount ? DEFAULT_SETTINGS : latest.current.settings;
+          writeSettingsDoc(uid, toSyncableSettings(own)).catch(reportError);
         }
-        maybeGoIdle();
-        return;
-      }
-      if (isLocalEcho || data === null) return;
-      setSettingsState((prev) => ({ ...prev, ...data }));
-    });
+        if (isFirst) maybeGoIdle();
+      },
+      reportError,
+    ).then(keep, reportError);
 
     return () => {
-      unsubHoldings();
-      unsubSettings();
+      cancelled = true;
+      for (const unsubscribe of unsubscribers) unsubscribe();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.uid]);
+  }, [uid, setHoldings, setSettings]);
+
+  const pushHoldings = (changed: Holding[], removedIds: string[] = []) => {
+    if (!uid || changed.length + removedIds.length === 0) return;
+    writeHoldingChanges(uid, changed, removedIds).catch(reportError);
+  };
 
   const settingsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const pushHolding = (holding: Holding) => {
-    if (!user) return;
-    writeHolding(user.uid, holding).catch(reportError);
-  };
-
-  const pushHoldingDelete = (id: string) => {
-    if (!user) return;
-    deleteHoldingDoc(user.uid, id).catch(reportError);
-  };
-
-  // Covers both replaceHoldingsFromImport (removedIds = every holding that
-  // existed before the import) and mergeHoldingsFromImport (removedIds =
-  // previously-imported holdings whose symbol dropped out of this sync,
-  // e.g. a fully-sold position — usually empty, but not always).
-  const pushHoldingsReplace = (next: Holding[], removedIds: string[]) => {
-    if (!user) return;
-    batchUpsertHoldings(user.uid, next).catch(reportError);
-    if (removedIds.length > 0) {
-      deleteHoldingDocsBatch(user.uid, removedIds).catch(reportError);
-    }
-  };
-
-  const pushSettings = (nextSettings: Settings) => {
-    if (!user) return;
+  const pushSettings = (next: Settings) => {
+    if (!uid) return;
     if (settingsDebounceRef.current) clearTimeout(settingsDebounceRef.current);
     settingsDebounceRef.current = setTimeout(() => {
-      writeSettingsDoc(user.uid, toSyncableSettings(nextSettings)).catch(reportError);
+      writeSettingsDoc(uid, toSyncableSettings(next)).catch(reportError);
     }, SETTINGS_PUSH_DEBOUNCE_MS);
   };
 
-  return { syncStatus, syncError, pushHolding, pushHoldingDelete, pushHoldingsReplace, pushSettings };
+  return { syncStatus, syncError, pushHoldings, pushSettings };
 }

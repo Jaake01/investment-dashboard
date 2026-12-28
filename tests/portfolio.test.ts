@@ -3,7 +3,7 @@ import { mergeImportedHoldings, reconcileWithCloud } from '../src/lib/holdings';
 import { buildPortfolioView, snapshotFromView } from '../src/lib/portfolioView';
 import { processTransactions } from '../src/lib/transactions';
 import { withToday } from '../src/lib/snapshots';
-import { FX, holding, price, trade } from './helpers';
+import { FX, TODAY, holding, price, trade } from './helpers';
 
 describe('processTransactions', () => {
   it('averages buys and realizes sells against the average', () => {
@@ -45,10 +45,10 @@ describe('processTransactions', () => {
 
 describe('buildPortfolioView', () => {
   const holdings = [holding('2330', 'tw_stock', 100, 900), holding('AAPL', 'us_stock', 10, 100), holding('STRC', 'cash', 1, 100)];
-  const prices = { ...price('2330', 1000, 25), ...price('AAPL', 110, 10) };
+  const prices = { ...price('2330', 1000, 800), ...price('AAPL', 110, 100) };
 
   it('converts everything to TWD', () => {
-    const view = buildPortfolioView(holdings, prices, { TWD: 4000, USD: 100 }, FX);
+    const view = buildPortfolioView(holdings, prices, { TWD: 4000, USD: 100 }, FX, TODAY);
     // 100,000 + 33,000 + STRC at cost 3,000 + ledger 7,000
     expect(view.totalTwd).toBeCloseTo(143_000);
     expect(view.gainTwd).toBeCloseTo(13_000);
@@ -58,6 +58,10 @@ describe('buildPortfolioView', () => {
     expect(view.classes.reduce((sum, c) => sum + c.weight, 0)).toBeCloseTo(100);
     // 現金 mixes a USD security with the ledger, so it is in TWD.
     expect(view.classes.find((c) => c.assetClass === 'cash')!.value).toBeCloseTo(10_000);
+  });
+  it('shows no day change for a quote from an earlier day, or without a previous close', () => {
+    expect(buildPortfolioView(holdings, prices, {}, FX, '2026-01-02').dayGainTwd).toBeNull();
+    expect(buildPortfolioView(holdings, price('AAPL', 110), {}, FX, TODAY).dayGainTwd).toBeNull();
   });
   it('has no total rather than a wrong one without a rate', () => {
     const view = buildPortfolioView(holdings, prices, {}, null);

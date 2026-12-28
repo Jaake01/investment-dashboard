@@ -2,6 +2,7 @@ import type { AssetClass, Currency, FxRate, Holding, PriceEntry, Snapshot } from
 import { ASSET_CLASSES, CURRENCY_FOR_ASSET_CLASS } from '../types';
 import { computeHoldingMetrics, computeSnapshotTotals, convertToTwd, currencyFor, type HoldingMetrics } from './calculations';
 import { compareCashCurrencies, twdRateForCashCurrency } from './cashLedger';
+import { todayDateString } from './dates';
 
 export interface Position extends HoldingMetrics {
   id: string;
@@ -9,12 +10,13 @@ export interface Position extends HoldingMetrics {
   label: string;
   assetClass: AssetClass;
   currency: Currency;
-  changePercent?: number;
+  changePercent?: number; // since the previous close, see dayChangeFor
   // Null while the USD/TWD rate is unknown.
   valueTwd: number | null;
   costTwd: number | null;
   gainTwd: number | null;
-  // Move since the previous close (24h for crypto). Null without a day change.
+  // Today's shares at the current price vs the previous close, so a purchase or
+  // sale isn't mistaken for a price move. Null without a previous close.
   dayGain: number | null; // native currency
   dayGainTwd: number | null;
   weight: number; // % of total assets
@@ -85,11 +87,19 @@ function dayPctOf(dayGain: number | null, value: number | null): number | null {
   return dayGain === null || value === null ? null : pctOf(dayGain, value - dayGain);
 }
 
+// % since the previous close. Undefined unless the quote is from today: a
+// stored one from an earlier day would report that day's move.
+function dayChangeFor(quote: PriceEntry | undefined, today: string): number | undefined {
+  if (!quote?.previousClose || !quote.updatedAt.startsWith(today)) return undefined;
+  return (quote.price / quote.previousClose - 1) * 100;
+}
+
 export function buildPortfolioView(
   holdings: Holding[],
   prices: Record<string, PriceEntry>,
   ledger: Record<string, number>,
   fxRate: FxRate | null,
+  today: string = todayDateString(),
 ): PortfolioView {
   const usdToTwd = fxRate?.usdToTwd ?? null;
   const jpyToTwd = fxRate?.jpyToTwd ?? null;
@@ -97,11 +107,9 @@ export function buildPortfolioView(
   const positions: Position[] = holdings.map((holding) => {
     const metrics = computeHoldingMetrics(holding, prices);
     const currency = currencyFor(holding);
-    const changePercent = metrics.priceIsLive ? prices[holding.symbol]?.changePercent : undefined;
+    const changePercent = metrics.priceIsLive ? dayChangeFor(prices[holding.symbol], today) : undefined;
     const dayGain =
-      changePercent === undefined || changePercent <= -100
-        ? null
-        : metrics.marketValue - metrics.marketValue / (1 + changePercent / 100);
+      changePercent === undefined ? null : metrics.marketValue - metrics.marketValue / (1 + changePercent / 100);
     return {
       ...metrics,
       id: holding.id,

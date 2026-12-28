@@ -1,4 +1,5 @@
 import type { PriceEntry } from '../types';
+import { todayDateString } from './dates';
 
 // Binance's public market-data host: no API key and no daily quota (only a
 // generous per-IP weight limit), so crypto can refresh every minute without
@@ -28,6 +29,30 @@ export async function fetchBinanceDailyBars(symbol: string, limit = 10): Promise
   if (!response.ok) throw new Error(`Binance HTTP ${response.status}`);
   const rows = (await response.json()) as [number, string, string, string, string][];
   return rows.map((row) => ({ t: row[0], c: Number(row[4]) }));
+}
+
+// Yesterday's close can't change any more, so it's asked for once per UTC day
+// rather than with every minute's refresh.
+const previousCloses = new Map<string, { day: string; close: number }>();
+
+// The ticker's own change is over a rolling 24 hours, not since yesterday.
+// Undefined on failure: a quote without 較昨日 beats no quote, and the next
+// refresh tries again.
+async function fetchPreviousClose(symbol: string): Promise<number | undefined> {
+  const base = binanceBaseSymbol(symbol);
+  if (!base) return undefined;
+  const day = todayDateString();
+  const cached = previousCloses.get(base);
+  if (cached?.day === day) return cached.close;
+  try {
+    const yesterday = Date.parse(`${day}T00:00:00Z`) - 86_400_000;
+    const close = (await fetchBinanceDailyBars(symbol)).find((bar) => bar.t === yesterday)?.c;
+    if (close === undefined || !Number.isFinite(close) || close <= 0) return undefined;
+    previousCloses.set(base, { day, close });
+    return close;
+  } catch {
+    return undefined;
+  }
 }
 
 interface TickerResponse {
@@ -87,6 +112,11 @@ export async function fetchBinanceQuotes(symbols: string[]): Promise<BinanceQuot
     tickers = results.flat();
   }
 
+  const closes = new Map(
+    await Promise.all(
+      tickers.map(async (t) => [t.symbol, await fetchPreviousClose(byPair.get(t.symbol)?.[0] ?? '')] as const),
+    ),
+  );
   const entries: PriceEntry[] = [];
   const updatedAt = new Date().toISOString();
   const found = new Set<string>();
@@ -96,7 +126,13 @@ export async function fetchBinanceQuotes(symbols: string[]): Promise<BinanceQuot
     const changePercent = Number(t.priceChangePercent);
     found.add(t.symbol);
     for (const symbol of byPair.get(t.symbol) ?? []) {
-      entries.push({ symbol, price, changePercent: Number.isFinite(changePercent) ? changePercent : undefined, updatedAt });
+      entries.push({
+        symbol,
+        price,
+        changePercent: Number.isFinite(changePercent) ? changePercent : undefined,
+        previousClose: closes.get(t.symbol),
+        updatedAt,
+      });
     }
   }
   for (const [pair, holdingSymbols] of byPair) {

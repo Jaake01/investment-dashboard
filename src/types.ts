@@ -106,6 +106,10 @@ export interface PriceEntry {
   // Day change %, when the price source provides one (not all do — e.g. the
   // GOOGLEFINANCE TW quote sheet has no previous-close data).
   changePercent?: number;
+  // The price that was current at the end of the UTC day before `updatedAt`
+  // (see todayDateString for why UTC): what 較昨日 compares against. Equal to
+  // `price` on days without a session, e.g. a stock on a weekend.
+  previousClose?: number;
 }
 
 export interface FxRate {

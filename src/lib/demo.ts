@@ -96,7 +96,7 @@ export function createDemoData(): DemoData {
   }));
   const holdings: Holding[] = processTransactions(transactions).holdings.map((h) => ({ ...h, id: `demo-${h.symbol}`, source: 'manual' }));
   const prices = Object.fromEntries(
-    Object.entries(QUOTES).map(([symbol, [price, changePercent]]) => [symbol, { symbol, price, changePercent, updatedAt }]),
+    Object.entries(QUOTES).map(([symbol, [price, changePercent]]) => [symbol, { symbol, price, previousClose: price / (1 + changePercent / 100), updatedAt }]),
   );
   const fxRate: FxRate = { usdToTwd: 31.8, jpyToTwd: 0.208, updatedAt, source: 'auto' };
 
@@ -104,7 +104,7 @@ export function createDemoData(): DemoData {
   // basis the trades above actually had on that day.
   const random = seededRandom(20260115);
   const days = 389;
-  const closes = Object.fromEntries(Object.entries(prices).map(([symbol, p]) => [symbol, { ...p, price: p.price / (1 + p.changePercent / 100) }]));
+  const closes = Object.fromEntries(Object.entries(prices).map(([symbol, p]) => [symbol, { ...p, price: p.previousClose }]));
   const end = snapshotFromView(buildPortfolioView(holdings, closes, CASH, fxRate), fxRate.usdToTwd, today)!;
   const gainPaths = Object.fromEntries(
     ASSET_CLASSES.map((c) => {

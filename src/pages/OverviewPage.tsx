@@ -14,7 +14,7 @@ import { toneOf } from '../lib/format';
 import { DEFAULT_RANGE, historySeries, RANGE_OPTIONS, type RangeDays } from '../lib/historySeries';
 import { ASSET_CLASS_LABELS } from '../types';
 
-const DAY_CHANGE_NOTE = '依每檔持股最新報價與前一個收盤價的差額計算；加密貨幣為近 24 小時。不含匯率變動。';
+const DAY_CHANGE_NOTE = '依每檔持股最新報價與前一個收盤價的差額計算；休市日為 0，加密貨幣從台灣時間早上 8 點起算。不含匯率變動。';
 const GAIN_NOTE = '目前持股的市值減成本。外幣的市值與成本都以目前匯率換算，因此不含匯差。';
 
 function Hero() {

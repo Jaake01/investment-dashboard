@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { packCircles, squarify } from '../src/components/charts/layout';
 import { niceScale } from '../src/components/charts/scale';
 import { createBackup, parseBackup, toCsv } from '../src/lib/backup';
+import { fetchChartQuotes, toQuote } from '../src/lib/chartQuotes';
 import { LEGACY_SNAPSHOTS_URL } from '../src/lib/config';
 import { createDemoData } from '../src/lib/demo';
 import { formatCompact, formatMoney, formatPercent, formatPrice, formatShares, toneOf } from '../src/lib/format';
@@ -71,6 +72,21 @@ describe('backup', () => {
 });
 
 describe('quotes', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each([
+    ['a listed symbol without recent trades is not a failure', { bars: [] }, true],
+    ['an upstream error is', { error: 'Yahoo HTTP 500' }, false],
+  ])('%s', async (_, answer, complete) => {
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.includes('symbols=') ? Response.json({ '020020.TW': answer }) : Response.json({}),
+    );
+    expect(await fetchChartQuotes([{ symbol: '020020', assetClass: 'cash' }])).toEqual({ entries: [], complete });
+  });
+  it('compares with the previous close, which on a day without trading is the price itself', () => {
+    const bars = [{ t: Date.parse('2026-01-08T01:00:00Z'), c: 100 }, { t: Date.parse('2026-01-09T01:00:00Z'), c: 110 }];
+    expect(toQuote(bars, undefined, '2026-01-09')).toMatchObject({ price: 110, previousClose: 100 });
+    expect(toQuote(bars, undefined, '2026-01-10')).toMatchObject({ price: 110, previousClose: 110 });
+  });
   it('asks once per symbol and never for a currency', () => {
     const items = quoteItemsFor([holding('A', 'us_stock', 1, 1), holding('A', 'us_stock', 2, 1, { id: 'b' }), holding('USD', 'cash', 1, 1), holding('', 'cash', 1, 1)]);
     expect(items.map((i) => i.symbol)).toEqual(['A']);

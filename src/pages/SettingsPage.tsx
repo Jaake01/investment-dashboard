@@ -153,7 +153,7 @@ function QuotesCard() {
           <span className="muted">{formatDateTime(fxRate.updatedAt)} 更新</span>
         </p>
       )}
-      {missingQuotes.length > 0 && <p className="warning-text">查無報價：{missingQuotes.join('、')}。這些持股暫以平均成本計算。</p>}
+      {missingQuotes.length > 0 && <p className="warning-text">目前查不到報價：{missingQuotes.join('、')}。沿用上次取得的價格，沒有的話以平均成本計算。</p>}
       <details>
         <summary>進階：備援來源</summary>
         <div className="details-body">

@@ -1,4 +1,5 @@
 import type { AssetClass, PriceEntry } from '../types';
+import { todayDateString } from './calculations';
 
 // Quotes from the user's own my-chart project (github.com/Jaake01/my-chart):
 // a Cloudflare Worker that proxies Yahoo Finance's last 5 daily bars. No key,
@@ -28,6 +29,7 @@ interface SummaryEntry {
 export interface ChartQuote {
   price: number;
   changePercent?: number;
+  previousClose?: number;
 }
 
 // Yahoo symbols to try, in order, for one holding symbol.
@@ -77,23 +79,37 @@ function isNotFound(quote: WorkerQuote | undefined): boolean {
 // Yahoo sometimes omits a recent day's bar for a symbol, which would turn the
 // price into the close before last, or the day change into a 2-day change.
 // my-chart's summary has the gap filled, so whichever knows the later day wins.
-export function toQuote(bars: { t: number; c: number }[], summary?: SummaryEntry): ChartQuote | undefined {
+export function toQuote(
+  bars: { t: number; c: number }[],
+  summary?: SummaryEntry,
+  today: string = todayDateString(),
+): ChartQuote | undefined {
   const last = bars[bars.length - 1];
   if (!last && !summary) return undefined;
   let price: number;
+  let priceDay: number;
   let prev: number | null | undefined;
   if (!last || (summary && summary.t > last.t)) {
     price = summary!.c;
+    priceDay = summary!.t;
     prev = summary!.prev;
   } else {
     price = last.c;
+    priceDay = last.t;
     const before = bars[bars.length - 2];
     if (summary && summary.t === last.t) prev = summary.prev;
     else if (summary && (!before || summary.t > before.t)) prev = summary.c;
     else prev = before?.c;
   }
   if (!Number.isFinite(price) || price <= 0) return undefined;
-  return { price, changePercent: prev ? (price / prev - 1) * 100 : undefined };
+  // No bar for today yet (weekend, holiday, before the open): the latest close
+  // is already yesterday's price.
+  const tradedToday = priceDay >= Date.parse(`${today}T00:00:00Z`);
+  return {
+    price,
+    changePercent: prev ? (price / prev - 1) * 100 : undefined,
+    previousClose: tradedToday ? (prev ?? undefined) : price,
+  };
 }
 
 // Which of a TW code's candidates worked, so the once-a-minute refresh

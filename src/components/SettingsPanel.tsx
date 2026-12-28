@@ -258,13 +258,13 @@ export function SettingsPanel({ history }: { history: RemoteSnapshotsState }) {
       </div>
 
       <div className="settings-group">
-        <h3>每日自動記錄</h3>
+        <h3>歷史資料狀態</h3>
         <p className="settings-hint">
-          GitHub Actions 每天會在背景記錄一次每檔個股的收盤市值，不需要打開網站，供持倉圖的個股「較昨日」使用（Sheet 沒有個股欄位）。
+          持倉圖個股的「較昨日」直接用報價來源的前一日收盤價計算，不需要另外記錄每檔市值。
           {remoteChecked
             ? lastRemoteDate
-              ? `目前最新的自動記錄日期：${lastRemoteDate}。`
-              : '尚未取得自動記錄（可能還沒設定排程，或還沒有任何一次執行過）。'
+              ? `目前歷史資料的最新日期：${lastRemoteDate}。`
+              : '尚未取得歷史資料。'
             : '讀取中…'}
         </p>
       </div>

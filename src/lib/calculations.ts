@@ -185,28 +185,6 @@ export function computePreviousClassCostValue(
   return past.length > 0 ? past[0].classCostValues![assetClass]! : null;
 }
 
-export function computePreviousSymbolValue(
-  snapshots: Snapshot[],
-  symbol: string,
-  today: string = todayDateString(),
-): number | null {
-  const past = snapshots
-    .filter((s) => s.date < today && s.symbolValues?.[symbol] !== undefined)
-    .sort((a, b) => b.date.localeCompare(a.date));
-  return past.length > 0 ? past[0].symbolValues![symbol]! : null;
-}
-
-export function computePreviousSymbolCostValue(
-  snapshots: Snapshot[],
-  symbol: string,
-  today: string = todayDateString(),
-): number | null {
-  const past = snapshots
-    .filter((s) => s.date < today && s.symbolCostValues?.[symbol] !== undefined)
-    .sort((a, b) => b.date.localeCompare(a.date));
-  return past.length > 0 ? past[0].symbolCostValues![symbol]! : null;
-}
-
 // Most recent recorded snapshot strictly before today with cost data —
 // counterpart to computePreviousSnapshotValue, for the whole-portfolio 較昨日.
 export function computePreviousSnapshotCost(snapshots: Snapshot[], today: string = todayDateString()): number | null {
@@ -242,11 +220,19 @@ export function computeDayChangeInGainPct(
   return todayGainPct - previousGainPct;
 }
 
-// The 每日資產數據 Sheet has no per-symbol values, so each
-// holding's 較昨日 needs them filled in from the GitHub Action's row.
-export function withSymbolValues(winner: Snapshot, loser: Snapshot | undefined): Snapshot {
-  if (winner.symbolValues || !loser?.symbolValues) return winner;
-  return { ...winner, symbolValues: loser.symbolValues, symbolCostValues: loser.symbolCostValues };
+// One holding's 較昨日, in the same unit as computeDayChangeInGainPct (change
+// in gain%, in percentage points), but from the quote's previous close instead
+// of a recorded snapshot, so no per-holding history has to be stored anywhere.
+// Valuing today's shares at both prices also means a purchase or sale can't be
+// mistaken for a price move. Null without a quote from today to compare.
+export function computeHoldingDayChange(
+  metrics: HoldingMetrics,
+  quote: PriceEntry | undefined,
+  today: string = todayDateString(),
+): number | null {
+  if (!quote?.previousClose || !quote.updatedAt.startsWith(today)) return null;
+  const { holding, marketValue, costValue } = metrics;
+  return computeDayChangeInGainPct(marketValue, costValue, holding.shares * quote.previousClose, costValue);
 }
 
 // The loaded history plus today's in-memory record, which is newer than any

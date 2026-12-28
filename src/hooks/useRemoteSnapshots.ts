@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePortfolio } from '../context/PortfolioContext';
-import { withSymbolValues } from '../lib/calculations';
 import { REMOTE_SNAPSHOTS_URL } from '../lib/config';
 import { CsvImportError, parseDailyAssetCsv } from '../lib/csv';
 import type { Snapshot } from '../types';
@@ -14,17 +13,6 @@ export interface RemoteSnapshotsState {
   lastRemoteDate: string | null;
   checked: boolean;
   error: string;
-}
-
-// Rows recorded before 2026-12-22 used the cost basis for any holding without
-// a quote (every TW one). Value identical to cost means "no price".
-function dropUnpricedSymbols(s: Snapshot): Snapshot {
-  if (!s.symbolValues || !s.symbolCostValues) return s;
-  const costs = s.symbolCostValues;
-  return {
-    ...s,
-    symbolValues: Object.fromEntries(Object.entries(s.symbolValues).filter(([symbol, v]) => v !== costs[symbol])),
-  };
 }
 
 async function fetchSheetHistory(url: string): Promise<Snapshot[]> {
@@ -44,15 +32,14 @@ async function fetchActionHistory(): Promise<Snapshot[]> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const raw = (await res.json()) as Snapshot[];
   // Old runs left rows with a null total when the FX rate was missing.
-  return Array.isArray(raw) ? raw.filter((s) => Number.isFinite(s.totalValue)).map(dropUnpricedSymbols) : [];
+  return Array.isArray(raw) ? raw.filter((s) => Number.isFinite(s.totalValue)) : [];
 }
 
 // Loads the portfolio's past days. The 每日資產數據 Sheet (computed daily by
 // its Apps Script from the 交易紀錄 ledger) is the record; nothing is kept in
-// the browser. The GitHub Action's history only adds what the Sheet has no
-// columns for, per-holding values. Its totals leave out the 現金帳戶 balance,
-// so they're used only when no Sheet is configured, never mixed into it or
-// substituted when it fails to load.
+// the browser. The GitHub Action's totals leave out the 現金帳戶 balance, so
+// its history is requested only when no Sheet is configured, never mixed into
+// it or substituted when it fails to load.
 // Mounted once, in Layout.
 export function useRemoteSnapshots(): RemoteSnapshotsState {
   const { settings, setSnapshotHistory } = usePortfolio();
@@ -71,18 +58,11 @@ export function useRemoteSnapshots(): RemoteSnapshotsState {
       if (inFlight || document.hidden || Date.now() - lastSuccessMs < REFETCH_INTERVAL_MS) return;
       inFlight = true;
       try {
-        const [sheet, action] = await Promise.all([
-          sheetUrl ? fetchSheetHistory(sheetUrl) : null,
-          fetchActionHistory().catch((err: unknown) => {
-            if (!sheetUrl) throw err;
-            return [];
-          }),
-        ]);
+        const history = sheetUrl ? await fetchSheetHistory(sheetUrl) : await fetchActionHistory();
         if (cancelled) return;
-        const actionByDate = new Map(action.map((s) => [s.date, s]));
-        setHistoryRef.current(sheet ? sheet.map((s) => withSymbolValues(s, actionByDate.get(s.date))) : action);
+        setHistoryRef.current(history);
         lastSuccessMs = Date.now();
-        setState({ lastRemoteDate: action.at(-1)?.date ?? null, checked: true, error: '' });
+        setState({ lastRemoteDate: history.at(-1)?.date ?? null, checked: true, error: '' });
       } catch (err) {
         if (cancelled) return;
         const reason = err instanceof CsvImportError ? `：${err.message}` : '';

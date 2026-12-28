@@ -6,7 +6,8 @@ export interface SnapshotInput {
   totalCost?: number;
   classValues: Partial<Record<AssetClass, number>>;
   classCostValues?: Partial<Record<AssetClass, number>>;
-  symbolValues: Record<string, number>;
+  // Only the daily-snapshot script still fills these in; nothing on the page reads them.
+  symbolValues?: Record<string, number>;
   symbolCostValues?: Record<string, number>;
 }
 

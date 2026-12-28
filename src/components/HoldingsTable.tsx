@@ -301,7 +301,7 @@ export function HoldingsTable() {
           return (
             <div key={tab} className={`table-panel ${tab === selectedClass ? 'active' : ''}`}>
               {holdings.length === 0 && cashBalanceEntries.length === 0 ? (
-                <p className="empty-state">尚未新增任何持股，點擊「新增持股」開始，或到下方設定匯入 Google Sheet。</p>
+                <p className="empty-state">尚未新增任何持股，點擊「新增持股」開始，或到「設定」貼上 Google Sheet 網址。</p>
               ) : metrics.length === 0 && cashBalanceEntries.length === 0 ? (
                 <p className="empty-state">「{ASSET_CLASS_LABELS[tab]}」目前沒有持股。</p>
               ) : (

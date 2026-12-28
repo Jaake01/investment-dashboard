@@ -685,14 +685,6 @@ input, select {
   font-size: 14px;
 }
 
-.import-confirm {
-  margin-top: 12px;
-  padding: 12px;
-  border-radius: 4px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-}
-
 .form-error {
   color: var(--loss);
   font-size: 13px;

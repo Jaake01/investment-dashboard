@@ -5,9 +5,8 @@ import { CsvImportError, fetchAndParseSheet } from '../lib/csv';
 const AUTO_SYNC_INTERVAL_MS = 15 * 60_000;
 
 // Module-scoped (not per-component ref) so the interval is shared across
-// every mounted instance of useAutoSync (Layout, for the background
-// behavior, and SettingsPanel, for its own display) — one sync loop per
-// sheet URL regardless of how many components call this hook.
+// every mounted instance of useAutoSync — one sync loop per sheet URL
+// regardless of how many components call this hook.
 let syncInterval: ReturnType<typeof setInterval> | null = null;
 let syncedSheetUrl: string | null = null;
 // Latest render's runSync. The interval used to call the closure captured on
@@ -16,7 +15,13 @@ let syncedSheetUrl: string | null = null;
 // anything added or changed since (manual edits, cloud-synced holdings).
 let latestRunSync: ((sheetUrl: string) => Promise<void>) | null = null;
 
-export function useAutoSync() {
+export interface AutoSyncState {
+  isSyncing: boolean;
+  error: string;
+  lastSyncedAt: string | null;
+}
+
+export function useAutoSync(): AutoSyncState {
   const { settings, mergeHoldingsFromImport, setTransactions } = usePortfolio();
   const [isSyncing, setIsSyncing] = useState(false);
   const [error, setError] = useState('');

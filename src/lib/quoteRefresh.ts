@@ -1,7 +1,7 @@
 import type { FxRate, Holding, PriceEntry, Settings } from '../types';
 import { activeApiKeyFor } from '../types';
 import { fetchBinanceQuotes } from './binanceQuotes';
-import { fetchChartFxRates, fetchChartQuotes, isCurrencyCode } from './chartQuotes';
+import { carryForward, fetchChartFxRates, fetchChartQuotes, isCurrencyCode } from './chartQuotes';
 import { CsvImportError } from './csv';
 import { fetchPriceHistorySheet, lookupQuote } from './priceHistorySheet';
 import { getProvider, PriceFetchError } from './priceProviders';
@@ -43,6 +43,7 @@ export function quoteItemsFor(holdings: Holding[]): QuoteItem[] {
 export async function refreshQuotes(
   items: QuoteItem[],
   settings: Settings,
+  prices: Record<string, PriceEntry>, // the last known ones
   { withFallbacks }: { withFallbacks: boolean },
 ): Promise<QuoteRefreshResult> {
   const entries: PriceEntry[] = [];
@@ -63,16 +64,16 @@ export async function refreshQuotes(
 
   // Crypto Binance doesn't have (or a Binance outage) goes to the worker too.
   let chartComplete = true;
+  let idle: string[] = [];
   if (missing.length > 0) {
     const chart = await fetchChartQuotes(missing).catch(() => null);
     chartComplete = chart?.complete ?? false;
     if (chart) take(chart.entries);
+    idle = chart?.idle ?? [];
   }
 
   let { usdToTwd, jpyToTwd } = fx;
   if (withFallbacks) {
-    const apiKey = activeApiKeyFor(settings).trim();
-
     // TW symbols only: the Sheet is written once a day (~06:36 台灣時間), so for
     // US symbols its latest row can still be the close before last. Matched by
     // symbol, not class — a TW ETF tracked under 現金 is still TW-listed.
@@ -90,6 +91,13 @@ export async function refreshQuotes(
         errors.add(err instanceof CsvImportError ? err.message : '股價歷史 Sheet 讀取失敗');
       }
     }
+  }
+
+  // No recent trade and nothing in the Sheet: the last known price stands.
+  take(missing.flatMap(({ symbol }) => (idle.includes(symbol) && prices[symbol] ? [carryForward(prices[symbol])] : [])));
+
+  if (withFallbacks) {
+    const apiKey = activeApiKeyFor(settings).trim();
 
     const provider = getProvider(settings.priceProvider);
     if (provider && apiKey) {
@@ -109,8 +117,11 @@ export async function refreshQuotes(
     }
   }
 
-  const stocksCovered = chartComplete || missing.length === 0;
-  if (!stocksCovered) errors.add('股票報價暫時無法更新');
+  // Valued at cost if there's no last price either; not something to record.
+  const idleUnpriced = missing.filter((i) => idle.includes(i.symbol));
+  for (const { symbol } of idleUnpriced) errors.add(`${symbol}：近期無成交，也沒有先前的報價`);
+  const stocksCovered = (chartComplete && idleUnpriced.length === 0) || missing.length === 0;
+  if (!chartComplete && missing.length > 0) errors.add('股票報價暫時無法更新');
   if (usdToTwd === undefined) errors.add('匯率暫時無法更新');
   return {
     entries,

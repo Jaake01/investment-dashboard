@@ -85,7 +85,7 @@ export function DataSyncProvider({ children }: { children: ReactNode }) {
       let error = '';
       const isStale = () => latest.current.keys[id] !== key;
       try {
-        const { settings: s, holdings: h } = latest.current.portfolio;
+        const { settings: s, holdings: h, prices } = latest.current.portfolio;
         if (id === 'holdings') {
           const { rows, transactions } = await fetchAndParseSheet(key);
           if (!isStale()) latest.current.portfolio.applySheet(rows, transactions);
@@ -96,7 +96,7 @@ export function DataSyncProvider({ children }: { children: ReactNode }) {
           const history = await fetchHistory(s);
           if (!isStale()) latest.current.portfolio.applyHistory(history);
         } else {
-          const result = await refreshQuotes(quoteItemsFor(h), s, { withFallbacks: manual });
+          const result = await refreshQuotes(quoteItemsFor(h), s, prices, { withFallbacks: manual });
           const { portfolio: p } = latest.current;
           // Quotes for since-changed holdings are still good quotes; they're
           // just not complete, and the changed key triggers another pass.

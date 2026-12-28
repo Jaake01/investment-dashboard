@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { packCircles, squarify } from '../src/components/charts/layout';
 import { niceScale } from '../src/components/charts/scale';
 import { createBackup, parseBackup, toCsv } from '../src/lib/backup';
-import { fetchChartQuotes, toQuote } from '../src/lib/chartQuotes';
+import { toQuote } from '../src/lib/chartQuotes';
 import { LEGACY_SNAPSHOTS_URL } from '../src/lib/config';
 import { createDemoData } from '../src/lib/demo';
 import { formatCompact, formatMoney, formatPercent, formatPrice, formatShares, toneOf } from '../src/lib/format';
 import { buildPortfolioView } from '../src/lib/portfolioView';
-import { nextFxRate, quoteItemsFor } from '../src/lib/quoteRefresh';
+import { nextFxRate, quoteItemsFor, refreshQuotes } from '../src/lib/quoteRefresh';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../src/lib/settings';
 import { FX, holding } from './helpers';
 
@@ -73,14 +73,32 @@ describe('backup', () => {
 
 describe('quotes', () => {
   afterEach(() => vi.unstubAllGlobals());
-  it.each([
-    ['a listed symbol without recent trades is not a failure', { bars: [] }, true],
-    ['an upstream error is', { error: 'Yahoo HTTP 500' }, false],
-  ])('%s', async (_, answer, complete) => {
-    vi.stubGlobal('fetch', async (url: string) =>
-      url.includes('symbols=') ? Response.json({ '020020.TW': answer }) : Response.json({}),
-    );
-    expect(await fetchChartQuotes([{ symbol: '020020', assetClass: 'cash' }])).toEqual({ entries: [], complete });
+  describe('without a recent trade', () => {
+    const items = [{ symbol: '020020', assetClass: 'cash' as const }];
+    const last = { '020020': { symbol: '020020', price: 23.26, previousClose: 23, updatedAt: '2026-01-01T00:00:00Z' } };
+    const refresh = (answer: object, prices = {}) => {
+      vi.stubGlobal('fetch', async (url: string) =>
+        Response.json(
+          url.includes('020020') ? { '020020.TW': answer } : url.includes('TWD') ? { 'TWD=X': { bars: [{ t: 0, c: 30 }] } } : {},
+        ),
+      );
+      return refreshQuotes(items, DEFAULT_SETTINGS, prices, { withFallbacks: false });
+    };
+    const idle = { bars: [], time: Date.now() - 6 * 86_400_000 };
+
+    it('keeps the last known price, unchanged today', async () => {
+      const result = await refresh(idle, last);
+      expect(result).toMatchObject({ complete: true, errors: [], missing: [] });
+      expect(result.entries).toMatchObject([{ price: 23.26, previousClose: 23.26 }]);
+    });
+    it('says which symbol has no price at all, and is not complete', async () => {
+      const result = await refresh(idle);
+      expect(result.complete).toBe(false);
+      expect(result.errors).toEqual(['020020：近期無成交，也沒有先前的報價']);
+    });
+    it('is not confused with a failure', async () => {
+      expect(await refresh({ bars: [], time: Date.now() }, last)).toMatchObject({ complete: false, entries: [] });
+    });
   });
   it('compares with the previous close, which on a day without trading is the price itself', () => {
     const bars = [{ t: Date.parse('2026-01-08T01:00:00Z'), c: 100 }, { t: Date.parse('2026-01-09T01:00:00Z'), c: 110 }];

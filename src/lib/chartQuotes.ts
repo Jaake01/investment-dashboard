@@ -1,19 +1,23 @@
 import type { AssetClass, PriceEntry } from '../types';
-import { todayDateString } from './calculations';
+import { QUOTE_HISTORY_URL, QUOTE_WORKER_URL } from './config';
+import { todayDateString } from './dates';
 
 // Quotes from the user's own my-chart project (github.com/Jaake01/my-chart):
 // a Cloudflare Worker that proxies Yahoo Finance's last 5 daily bars. No key,
 // no daily quota, covers US + TW (上市/上櫃) + FX, and its CORS allowlist
 // already includes this app's origin (jaake01.github.io) and localhost.
-const WORKER_URL = 'https://my-chart-live.aa90154.workers.dev';
 // The worker rejects requests with more than 8 symbols.
 const MAX_SYMBOLS_PER_REQUEST = 8;
 // my-chart's static per-symbol {t, c, prev}, refreshed several times a day.
-const SUMMARY_URL = 'https://jaake01.github.io/my-chart/data/_summary.json';
+const SUMMARY_URL = `${QUOTE_HISTORY_URL}/_summary.json`;
 const REQUEST_TIMEOUT_MS = 20_000;
 
-// Would match an unrelated ticker (or nothing) on Yahoo.
+// A 現金 holding entered as a plain currency balance. Would match an unrelated
+// ticker (or nothing) on Yahoo; its price is always 1.
 const CURRENCY_CODES = new Set(['USD', 'TWD', 'JPY']);
+export function isCurrencyCode(symbol: string): boolean {
+  return CURRENCY_CODES.has(symbol.trim().toUpperCase());
+}
 
 interface WorkerQuote {
   bars?: { t: number; c: number }[]; // t = trading day as UTC midnight (ms)
@@ -36,7 +40,7 @@ export interface ChartQuote {
 // Yahoo symbols to try, in order, for one holding symbol.
 export function yahooCandidates(symbol: string, assetClass?: AssetClass): string[] {
   const s = symbol.trim().toUpperCase();
-  if (!s || CURRENCY_CODES.has(s)) return [];
+  if (!s || isCurrencyCode(s)) return [];
   if (assetClass === 'crypto') return [`${s.split('/')[0]}-USD`];
   // TW codes start with a digit (2330, 00937B). Nothing in the code itself
   // says 上市 (.TW) or 上櫃 (.TWO), so the second is tried if the first fails.
@@ -62,7 +66,7 @@ async function fetchWorker(yahooSymbols: string[]): Promise<WorkerResult> {
   }
   const results = await Promise.allSettled(
     batches.map((batch) =>
-      fetchJson<Record<string, WorkerQuote>>(`${WORKER_URL}/?symbols=${batch.map(encodeURIComponent).join(',')}`, {
+      fetchJson<Record<string, WorkerQuote>>(`${QUOTE_WORKER_URL}/?symbols=${batch.map(encodeURIComponent).join(',')}`, {
         cache: 'no-store',
       }),
     ),
@@ -201,4 +205,35 @@ export async function fetchChartFxRates(): Promise<{ usdToTwd?: number; jpyToTwd
     usdToTwd: toQuote(quotes['TWD=X']?.bars ?? [])?.price,
     jpyToTwd: toQuote(quotes['JPYTWD=X']?.bars ?? [])?.price,
   };
+}
+
+export type DailyBar = { t: number; c: number };
+
+// Dated daily closes for one Yahoo symbol: my-chart's static history, with the
+// worker's last few days on top.
+async function fetchDailyBars(yahooSymbol: string): Promise<DailyBar[]> {
+  const file = yahooSymbol.replace(/[^A-Za-z0-9.-]/g, '_');
+  const [history, live] = await Promise.all([
+    // Most symbols my-chart doesn't track simply 404 here.
+    fetchJson<{ bars: DailyBar[] }>(`${QUOTE_HISTORY_URL}/${file}.json`)
+      .then((doc) => doc.bars)
+      .catch((): DailyBar[] => []),
+    fetchWorker([yahooSymbol]).then(({ quotes }) => {
+      const quote = quotes[yahooSymbol];
+      if (quote?.bars) return quote.bars;
+      if (isNotFound(quote)) return [];
+      throw new Error(`${yahooSymbol}: ${quote?.error ?? 'no response'}`);
+    }),
+  ]);
+  const byDay = new Map<number, number>();
+  for (const bar of [...history, ...live]) byDay.set(bar.t, bar.c);
+  return Array.from(byDay, ([t, c]) => ({ t, c })).sort((a, b) => a.t - b.t);
+}
+
+export async function fetchDailyBarsFor(symbol: string, assetClass?: AssetClass): Promise<DailyBar[]> {
+  for (const candidate of yahooCandidates(symbol, assetClass)) {
+    const bars = await fetchDailyBars(candidate);
+    if (bars.length > 0) return bars;
+  }
+  return [];
 }

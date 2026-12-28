@@ -1,7 +1,3 @@
-import { initializeApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore';
-
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
@@ -14,25 +10,33 @@ const firebaseConfig = {
 // These values aren't secrets by Firebase's own design — they identify the
 // project, not grant access (that's Firestore Security Rules + Auth). A
 // missing config just means this build/fork never set up cross-device sync;
-// every consumer checks this flag first rather than the SDK throwing at
-// import time, so the app degrades to its pre-Firebase, local-only behavior.
+// every consumer checks this flag first, so the app degrades to local-only.
 export const isFirebaseConfigured = Object.values(firebaseConfig).every((v) => Boolean(v));
 
-let app: FirebaseApp | null = null;
-let authInstance: Auth | null = null;
-let dbInstance: Firestore | null = null;
-let googleProviderInstance: GoogleAuthProvider | null = null;
-
-if (isFirebaseConfigured) {
-  app = initializeApp(firebaseConfig);
-  authInstance = getAuth(app);
-  dbInstance = getFirestore(app);
-  googleProviderInstance = new GoogleAuthProvider();
+// The SDK is about half of this app's JavaScript, so it loads on its own after
+// the page is up. Call only when isFirebaseConfigured.
+async function load() {
+  const [app, auth, firestore] = await Promise.all([
+    import('firebase/app'),
+    import('firebase/auth'),
+    import('firebase/firestore'),
+  ]);
+  const instance = app.initializeApp(firebaseConfig);
+  return {
+    auth,
+    firestore,
+    authInstance: auth.getAuth(instance),
+    // Holding's optional fields (name, notes) are often undefined, which
+    // Firestore otherwise rejects — failing the whole batch they're in.
+    db: firestore.initializeFirestore(instance, { ignoreUndefinedProperties: true }),
+  };
 }
 
-// Only non-null when isFirebaseConfigured is true — callers must check that
-// flag first (all of AuthContext/firestoreSync do) rather than null-check
-// these individually every time.
-export const auth = authInstance as Auth;
-export const db = dbInstance as Firestore;
-export const googleProvider = googleProviderInstance as GoogleAuthProvider;
+let loading: ReturnType<typeof load> | null = null;
+export function loadFirebase(): ReturnType<typeof load> {
+  loading ??= load().catch((err: unknown) => {
+    loading = null; // e.g. offline: let the next call try again
+    throw err;
+  });
+  return loading;
+}

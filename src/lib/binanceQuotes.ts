@@ -1,5 +1,5 @@
 import type { PriceEntry } from '../types';
-import { todayDateString } from './calculations';
+import { todayDateString } from './dates';
 
 // Binance's public market-data host: no API key and no daily quota (only a
 // generous per-IP weight limit), so crypto can refresh every minute.
@@ -18,11 +18,12 @@ export function binanceBaseSymbol(symbol: string): string | null {
   return base;
 }
 
-// Dated daily closes (UTC days) for one crypto holding. Empty when Binance has no USDT pair for it.
-export async function fetchBinanceDailyBars(symbol: string): Promise<{ t: number; c: number }[]> {
+// Dated daily closes (UTC days) for one crypto holding, for the daily snapshot
+// script and the holding detail chart. Empty when Binance has no USDT pair.
+export async function fetchBinanceDailyBars(symbol: string, limit = 10): Promise<{ t: number; c: number }[]> {
   const base = binanceBaseSymbol(symbol);
   if (!base) return [];
-  const response = await fetch(`${BINANCE_KLINES_URL}?symbol=${base}USDT&interval=1d&limit=10`);
+  const response = await fetch(`${BINANCE_KLINES_URL}?symbol=${base}USDT&interval=1d&limit=${limit}`);
   if (response.status === 400) return [];
   if (!response.ok) throw new Error(`Binance HTTP ${response.status}`);
   const rows = (await response.json()) as [number, string, string, string, string][];

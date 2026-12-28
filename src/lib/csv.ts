@@ -3,10 +3,11 @@ import type { AssetClass, ImportedHoldingRow, Snapshot, Transaction, Transaction
 import { ASSET_CLASSES } from '../types';
 import { processTransactions } from './transactions';
 import { guessAssetClassFromSymbol } from './symbolClass';
+import { normalizeDate } from './dates';
 
 export class CsvImportError extends Error {}
 
-function normalizeHeader(header: string): string {
+export function normalizeHeader(header: string): string {
   return header.trim().toLowerCase().replace(/[\s_-]+/g, '');
 }
 
@@ -22,12 +23,13 @@ function parseAssetClass(raw: string | undefined, symbol: string): AssetClass {
   return guessAssetClassFromSymbol(symbol);
 }
 
+// Row numbers in messages are the Sheet's own: the header is row 1.
 function parseNumber(raw: string | undefined, field: string, rowIndex: number): number {
   const cleaned = (raw ?? '').replace(/[,$\s]/g, '');
   if (cleaned === '') return 0;
   const num = Number(cleaned);
   if (Number.isNaN(num)) {
-    throw new CsvImportError(`第 ${rowIndex + 1} 列的「${field}」不是有效數字：「${raw}」`);
+    throw new CsvImportError(`第 ${rowIndex + 2} 列的「${field}」不是有效數字：「${raw}」`);
   }
   return num;
 }
@@ -36,13 +38,13 @@ function parseAction(raw: string | undefined, rowIndex: number): TransactionActi
   const value = (raw ?? '').trim().toLowerCase();
   if (value === 'buy' || value === '買入' || value === '买入') return 'buy';
   if (value === 'sell' || value === '賣出' || value === '卖出') return 'sell';
-  throw new CsvImportError(`第 ${rowIndex + 1} 列的「動作」必須是買入或賣出，收到「${raw}」`);
+  throw new CsvImportError(`第 ${rowIndex + 2} 列的「動作」必須是買入或賣出，收到「${raw}」`);
 }
 
 export function parseHoldingsCsv(csvText: string): ImportedHoldingRow[] {
   const result = Papa.parse<Record<string, string>>(csvText, {
     header: true,
-    skipEmptyLines: true,
+    skipEmptyLines: 'greedy',
     transformHeader: normalizeHeader,
   });
 
@@ -67,7 +69,7 @@ export function parseHoldingsCsv(csvText: string): ImportedHoldingRow[] {
   return rows.map((row, index) => {
     const symbol = (row[symbolKey] ?? '').trim().toUpperCase();
     if (!symbol) {
-      throw new CsvImportError(`第 ${index + 1} 列缺少 symbol`);
+      throw new CsvImportError(`第 ${index + 2} 列缺少 symbol`);
     }
     return {
       symbol,
@@ -82,7 +84,7 @@ export function parseHoldingsCsv(csvText: string): ImportedHoldingRow[] {
 export function parseTransactionsCsv(csvText: string): Transaction[] {
   const result = Papa.parse<Record<string, string>>(csvText, {
     header: true,
-    skipEmptyLines: true,
+    skipEmptyLines: 'greedy',
     transformHeader: normalizeHeader,
   });
 
@@ -110,10 +112,14 @@ export function parseTransactionsCsv(csvText: string): Transaction[] {
   return rows.map((row, index) => {
     const symbol = (row[symbolKey] ?? '').trim().toUpperCase();
     if (!symbol) {
-      throw new CsvImportError(`第 ${index + 1} 列缺少代號`);
+      throw new CsvImportError(`第 ${index + 2} 列缺少代號`);
+    }
+    const date = normalizeDate(row[dateKey]);
+    if (!date) {
+      throw new CsvImportError(`第 ${index + 2} 列的「交易日期」不是有效日期：「${row[dateKey] ?? ''}」`);
     }
     return {
-      date: (row[dateKey] ?? '').trim(),
+      date,
       assetClass: assetClassKey ? parseAssetClass(row[assetClassKey], symbol) : guessAssetClassFromSymbol(symbol),
       symbol,
       name: nameKey ? row[nameKey]?.trim() || undefined : undefined,
@@ -132,7 +138,7 @@ export function parseTransactionsCsv(csvText: string): Transaction[] {
 export function parseDailyAssetCsv(csvText: string): Snapshot[] {
   const result = Papa.parse<Record<string, string>>(csvText, {
     header: true,
-    skipEmptyLines: true,
+    skipEmptyLines: 'greedy',
     transformHeader: (h) => h.trim(),
   });
   if (result.errors.length > 0) {
@@ -158,7 +164,7 @@ export function parseDailyAssetCsv(csvText: string): Snapshot[] {
 
   const snapshots: Snapshot[] = [];
   for (const row of result.data) {
-    const date = (row['日期'] ?? '').trim();
+    const date = normalizeDate(row['日期']);
     const totalValue = num(row['總市值(TWD)']);
     if (!date || totalValue === undefined) continue;
 
@@ -198,24 +204,34 @@ export interface SheetImportResult {
   transactions: Transaction[] | null;
 }
 
+// Every published Sheet goes through here, so they all fail the same way.
+export async function fetchCsvText(url: string, sheetName: string): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(url.trim(), { cache: 'no-store' });
+  } catch {
+    throw new CsvImportError(`無法連線到${sheetName}，請確認網路連線與網址是否正確`);
+  }
+  if (!response.ok) {
+    throw new CsvImportError(`下載${sheetName} 失敗（HTTP ${response.status}）`);
+  }
+  const text = await response.text();
+  // An unpublished or private Sheet answers 200 with a sign-in page.
+  if (/^\s*<(!doctype|html)/i.test(text)) {
+    throw new CsvImportError(`${sheetName}的網址不是 CSV，請確認已「發布到網路」且格式選擇 CSV`);
+  }
+  return text;
+}
+
 export async function fetchAndParseSheet(sheetUrl: string): Promise<SheetImportResult> {
   if (!sheetUrl.trim()) {
     throw new CsvImportError('請先填入 Google Sheet 發布的 CSV 網址');
   }
-  let response: Response;
-  try {
-    response = await fetch(sheetUrl, { cache: 'no-store' });
-  } catch {
-    throw new CsvImportError('無法連線到該網址，請確認網路連線與網址是否正確');
-  }
-  if (!response.ok) {
-    throw new CsvImportError(`下載 CSV 失敗（HTTP ${response.status}）`);
-  }
-  const text = await response.text();
+  const text = await fetchCsvText(sheetUrl, '持股 Sheet');
 
   const probe = Papa.parse<Record<string, string>>(text, {
     header: true,
-    skipEmptyLines: true,
+    skipEmptyLines: 'greedy',
     transformHeader: normalizeHeader,
     preview: 1,
   });

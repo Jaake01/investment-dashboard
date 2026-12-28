@@ -1,61 +1,23 @@
 import Papa from 'papaparse';
-import { CsvImportError } from './csv';
-import { formatCurrencyIn } from './format';
-
-function normalizeHeader(header: string): string {
-  return header.trim().toLowerCase().replace(/[\s_-]+/g, '');
-}
+import { CsvImportError, fetchCsvText, normalizeHeader } from './csv';
 
 // Preferred display order for cash-ledger currencies; anything else (a 5th
 // currency someone starts using in the sheet) sorts alphabetically after.
-export const CASH_CURRENCY_ORDER = ['TWD', 'USD', 'USDT', 'JPY'];
+const CASH_CURRENCY_ORDER = ['TWD', 'USD', 'USDT', 'JPY'];
 
-const jpyFormatter = new Intl.NumberFormat('zh-TW', {
-  style: 'currency',
-  currency: 'JPY',
-  maximumFractionDigits: 0,
-});
-
-const plainNumberFormatter = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 0 });
-
-// TWD/USD go through formatCurrencyIn (existing Currency type). USDT is
-// pegged 1:1 with USD (see twdRateForCashCurrency below) and displayed the
-// same way — anything else the ledger might use falls back to a plain
-// number + code.
-export function formatCashAmount(amount: number, currency: string): string {
-  if (currency === 'TWD') return formatCurrencyIn(amount, 'TWD');
-  if (currency === 'USD' || currency === 'USDT') return formatCurrencyIn(amount, 'USD');
-  if (currency === 'JPY') return jpyFormatter.format(amount);
-  return `${plainNumberFormatter.format(amount)} ${currency}`;
+export function compareCashCurrencies(a: string, b: string): number {
+  const rank = (c: string) => (CASH_CURRENCY_ORDER.includes(c) ? CASH_CURRENCY_ORDER.indexOf(c) : CASH_CURRENCY_ORDER.length);
+  return rank(a) - rank(b) || a.localeCompare(b);
 }
 
-// USDT is treated 1:1 with USD for TWD conversion, same as USDC is treated
-// 1:1 with USD elsewhere in this app (see calculations.ts's convertToTwd).
+// USDT is treated 1:1 with USD for TWD conversion, same as crypto
+// is priced in USD elsewhere in this app (see CURRENCY_FOR_ASSET_CLASS).
 // Returns null when the currency needs a rate that hasn't been fetched yet.
 export function twdRateForCashCurrency(currency: string, usdToTwd: number | null, jpyToTwd: number | null): number | null {
   if (currency === 'TWD') return 1;
   if (currency === 'USD' || currency === 'USDT') return usdToTwd;
   if (currency === 'JPY') return jpyToTwd;
   return null;
-}
-
-// Best-effort TWD total across all cash-ledger balances — currencies whose
-// rate isn't available yet just contribute 0 rather than making the whole
-// total unavailable, unlike computeTotalInTwd's all-or-nothing behavior for
-// Holdings (CashLedgerCard/HoldingsTable separately surface which specific
-// currency is missing a rate; call sites that just want one number, like
-// PortfolioSummary's overall total, use this instead).
-export function computeCashLedgerTwdTotal(
-  balances: Record<string, number>,
-  usdToTwd: number | null,
-  jpyToTwd: number | null,
-): number {
-  let total = 0;
-  for (const [currency, amount] of Object.entries(balances)) {
-    const rate = twdRateForCashCurrency(currency, usdToTwd, jpyToTwd);
-    if (rate !== null) total += amount * rate;
-  }
-  return total;
 }
 
 export interface CashLedgerEntry {
@@ -74,7 +36,7 @@ export interface CashLedgerEntry {
 export function parseCashLedgerCsv(csvText: string): CashLedgerEntry[] {
   const result = Papa.parse<Record<string, string>>(csvText, {
     header: true,
-    skipEmptyLines: true,
+    skipEmptyLines: 'greedy',
     transformHeader: normalizeHeader,
   });
   if (result.errors.length > 0) {
@@ -112,15 +74,5 @@ export function computeCashBalances(entries: CashLedgerEntry[]): Record<string, 
 export async function fetchCashLedgerSheet(url: string): Promise<Record<string, number>> {
   if (!url.trim()) return {};
 
-  let response: Response;
-  try {
-    response = await fetch(url, { cache: 'no-store' });
-  } catch {
-    throw new CsvImportError('無法連線到現金帳戶 Sheet');
-  }
-  if (!response.ok) {
-    throw new CsvImportError(`下載現金帳戶 Sheet 失敗（HTTP ${response.status}）`);
-  }
-  const text = await response.text();
-  return computeCashBalances(parseCashLedgerCsv(text));
+  return computeCashBalances(parseCashLedgerCsv(await fetchCsvText(url, '現金帳戶 Sheet')));
 }

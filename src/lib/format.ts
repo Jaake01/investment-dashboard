@@ -1,107 +1,90 @@
 import type { AssetClass, Currency } from '../types';
 
-const currencyFormatter = new Intl.NumberFormat('zh-TW', {
-  style: 'currency',
-  currency: 'USD',
-  maximumFractionDigits: 0,
-});
+export const CURRENCY_PREFIX: Record<string, string> = { TWD: 'NT$', USD: 'US$', USDT: 'US$', JPY: 'JP¥' };
 
-const twdFormatter = new Intl.NumberFormat('zh-TW', {
-  style: 'currency',
-  currency: 'TWD',
-  maximumFractionDigits: 0,
-});
+const integer = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 0 });
+const upTo1 = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 1 });
+const upTo2 = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
+const upTo4 = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 4 });
+const upTo8 = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 8 });
+const fixed2 = new Intl.NumberFormat('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fixed3 = new Intl.NumberFormat('zh-TW', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const significant = new Intl.NumberFormat('zh-TW', { maximumSignificantDigits: 4 });
 
-const usdcNumberFormatter = new Intl.NumberFormat('zh-TW', {
-  maximumFractionDigits: 0,
-});
+export const MINUS = '\u2212'; // − lines up with + in tabular figures, unlike "-"
 
-const roundedSharesFormatter = new Intl.NumberFormat('zh-TW', {
-  maximumFractionDigits: 1,
-});
-
-// Tiered precision — fewer decimals as the integer part gets wider, so a
-// value keeps roughly the same number of significant digits whether it's a
-// sub-$10 price/quantity or a $1000+ one, instead of a fixed decimal count
-// that's either noisy for small values or falsely precise for large ones.
-const tier1Formatter = new Intl.NumberFormat('zh-TW', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
-const tier2Formatter = new Intl.NumberFormat('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const tier3Formatter = new Intl.NumberFormat('zh-TW', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-
-export function formatCurrencyIn(value: number, currency: Currency): string {
-  if (currency === 'TWD') return twdFormatter.format(value);
-  if (currency === 'USDC') return `${usdcNumberFormatter.format(value)} U`;
-  return currencyFormatter.format(value);
+function signFor(value: number, signed: boolean | undefined): string {
+  return value < 0 ? MINUS : signed && value > 0 ? '+' : '';
 }
 
-// Plain magnitude with thousands separator, no currency symbol — pairs with
-// a currency label rendered as its own left-aligned column (see .money-cell
-// in index.css) so the label and the digits each line up down the column
-// regardless of how wide the label is (e.g. "$" vs "US$").
-export function formatAmount(value: number): string {
-  const sign = value < 0 ? '-' : '';
-  return `${sign}${usdcNumberFormatter.format(Math.abs(value))}`;
+// Whole units, e.g. "NT$1,234" / "−US$56".
+export function formatMoney(value: number, currency: Currency | string, opts: { signed?: boolean } = {}): string {
+  const rounded = Math.round(value) || 0;
+  const prefix = CURRENCY_PREFIX[currency];
+  const digits = integer.format(Math.abs(rounded));
+  return `${signFor(rounded, opts.signed)}${prefix ? `${prefix}${digits}` : `${digits} ${currency}`}`;
 }
 
-// <10: 3 decimals, <100: 2, <1000: 1, >=1000: whole number.
-export function formatTiered(value: number): string {
-  const sign = value < 0 ? '-' : '';
+// Per-unit prices keep more digits the smaller they are, so neither a NT$2,305
+// stock nor a US$0.0123 coin loses what matters.
+export function formatPrice(value: number, currency: Currency | string): string {
   const abs = Math.abs(value);
-  if (abs < 10) return `${sign}${tier1Formatter.format(abs)}`;
-  if (abs < 100) return `${sign}${tier2Formatter.format(abs)}`;
-  if (abs < 1000) return `${sign}${tier3Formatter.format(abs)}`;
-  return `${sign}${usdcNumberFormatter.format(abs)}`;
+  const digits =
+    abs === 0 ? '0' : abs < 0.1 ? significant.format(abs) : abs < 10 ? fixed3.format(abs) : abs < 1000 ? fixed2.format(abs) : abs < 10000 ? upTo1.format(abs) : integer.format(abs);
+  return `${signFor(value, false)}${CURRENCY_PREFIX[currency] ?? ''}${digits}`;
 }
 
-// Crypto commonly needs sub-1 precision (e.g. 0.05 BTC) to stay meaningful,
-// so it uses the same tiered precision as price/avgCost; other asset
-// classes round to a tidier fixed 1 decimal place.
+// Chart axes and tight spots: 502.1萬 / 1.2億.
+export function formatCompact(value: number, currency?: Currency | string, digits = 1): string {
+  const abs = Math.abs(value);
+  const nf = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: digits });
+  const body = abs >= 1e8 ? `${nf.format(abs / 1e8)}億` : abs >= 1e4 ? `${nf.format(abs / 1e4)}萬` : nf.format(abs);
+  return `${signFor(value, false)}${currency ? (CURRENCY_PREFIX[currency] ?? '') : ''}${body}`;
+}
+
 export function formatShares(value: number, assetClass: AssetClass): string {
-  return assetClass === 'crypto' ? formatTiered(value) : roundedSharesFormatter.format(value);
+  if (assetClass !== 'crypto') return upTo2.format(value);
+  return Math.abs(value) < 1 ? upTo8.format(Number(value.toPrecision(5))) : upTo4.format(value);
 }
 
-// Signed plain number, no currency symbol — used for 損益 where the $/NT$/U
-// prefix would be redundant with the 市值/現價 columns right next to it.
-export function formatSignedNumber(value: number): string {
-  const sign = value < 0 ? '-' : value > 0 ? '+' : '';
-  return `${sign}${usdcNumberFormatter.format(Math.abs(value))}`;
+export function formatNumber(value: number): string {
+  return upTo4.format(value);
 }
 
-export function formatPercent(value: number): string {
-  const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(1)}%`;
+export function formatPercent(value: number, digits = 1): string {
+  const rounded = Number(value.toFixed(digits));
+  return `${signFor(rounded, true)}${Math.abs(rounded).toFixed(digits)}%`;
 }
 
-// Uses the classic www.google.com News-tab search (tbm=nws) so tbs=sbd:1 can
-// force a true date sort (news.google.com has no such param). The earlier
-// attempt at this combined tbm=nws with the "when:7d" text operator, which
-// only news.google.com itself recognizes — on the classic search it was
-// parsed as literal search text, which is almost certainly why so many
-// holdings turned up zero results. The date range now comes from tbs=qdr:w
-// (past week) instead, not from query text.
+export type Tone = 'up' | 'down' | 'flat';
+
+// Judged on what is actually displayed, so a "0.0%" never shows up coloured.
+export function toneOf(value: number | null | undefined, digits = 1): Tone {
+  if (value === null || value === undefined) return 'flat';
+  const rounded = Number(value.toFixed(digits));
+  return rounded > 0 ? 'up' : rounded < 0 ? 'down' : 'flat';
+}
+
+export function formatTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+export function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+// www.google.com's News tab (tbm=nws) rather than news.google.com: only the
+// former can be forced into a true date sort (sbd:1) with a date range (qdr).
+// "新聞" in the query biases results toward Chinese-language coverage.
+function newsSearchUrl(query: string, range: 'd' | 'w'): string {
+  const params = new URLSearchParams({ q: query, tbm: 'nws', tbs: `qdr:${range},sbd:1`, hl: 'zh-TW', gl: 'TW' });
+  return `https://www.google.com/search?${params.toString()}`;
+}
+
 export function googleNewsUrlFor(symbol: string): string {
-  const params = new URLSearchParams({
-    // Appending "新聞" biases results toward Chinese-language coverage —
-    // searching the bare ticker (e.g. "BTC") mostly surfaces English
-    // financial news even with hl/gl set to zh-TW/TW.
-    q: `${symbol} 新聞`,
-    tbm: 'nws',
-    tbs: 'qdr:w,sbd:1',
-    hl: 'zh-TW',
-    gl: 'TW',
-  });
-  return `https://www.google.com/search?${params.toString()}`;
+  return newsSearchUrl(`${symbol} 新聞`, 'w');
 }
 
-// Google News search for general US-stock-market coverage from the past 24
-// hours (qdr:d), newest first — linked from the 持股清單 header.
 export function usMarketNewsUrl(): string {
-  const params = new URLSearchParams({
-    q: '美股 新聞',
-    tbm: 'nws',
-    tbs: 'qdr:d,sbd:1',
-    hl: 'zh-TW',
-    gl: 'TW',
-  });
-  return `https://www.google.com/search?${params.toString()}`;
+  return newsSearchUrl('美股 新聞', 'd');
 }

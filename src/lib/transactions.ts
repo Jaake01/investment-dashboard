@@ -1,10 +1,6 @@
 import type { AssetClass, ImportedHoldingRow, RealizedGain, Transaction } from '../types';
 import { CURRENCY_FOR_ASSET_CLASS } from '../types';
-
-function parseDateValue(date: string): number {
-  const t = Date.parse(date);
-  return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
-}
+import { daysBetween } from './dates';
 
 // A sell's implied share count (amount / price) is derived from two
 // independently-rounded dollar figures — Sheet cells are entered to the
@@ -41,13 +37,6 @@ function roundShares(value: number): number {
   return Math.round(value * SHARES_PRECISION) / SHARES_PRECISION;
 }
 
-function daysBetween(from: string, to: string): number | null {
-  const t1 = Date.parse(from);
-  const t2 = Date.parse(to);
-  if (Number.isNaN(t1) || Number.isNaN(t2)) return null;
-  return Math.max(0, Math.round((t2 - t1) / 86_400_000));
-}
-
 interface Accumulator {
   shares: number;
   avgCost: number;
@@ -65,6 +54,10 @@ interface Accumulator {
 export interface ProcessedTransactions {
   holdings: ImportedHoldingRow[];
   realizedGains: RealizedGain[];
+  // Sells of more shares than were held at that point (a missing buy, or a
+  // typo in the ledger). Only the held part counts, so without this the
+  // resulting numbers would just be quietly wrong.
+  oversold: { date: string; symbol: string; missingShares: number }[];
 }
 
 // Single pass over the sorted transaction log, sharing one weighted-average
@@ -73,10 +66,11 @@ export interface ProcessedTransactions {
 // the average cost at the moment of sale, without changing that average for
 // whatever remains.
 export function processTransactions(transactions: Transaction[]): ProcessedTransactions {
-  const sorted = [...transactions].sort((a, b) => parseDateValue(a.date) - parseDateValue(b.date));
+  const sorted = [...transactions].sort((a, b) => a.date.localeCompare(b.date));
 
   const bySymbol = new Map<string, Accumulator>();
   const realizedGains: RealizedGain[] = [];
+  const oversold: ProcessedTransactions['oversold'] = [];
 
   for (const tx of sorted) {
     const acc = bySymbol.get(tx.symbol) ?? { shares: 0, avgCost: 0, assetClass: tx.assetClass, openedAt: null };
@@ -85,7 +79,11 @@ export function processTransactions(transactions: Transaction[]): ProcessedTrans
     if (tx.action === 'buy') {
       if (acc.shares <= 0) acc.openedAt = tx.date;
       const newShares = roundShares(acc.shares + txShares);
-      acc.avgCost = newShares > 0 ? (acc.shares * acc.avgCost + txShares * tx.price) / newShares : 0;
+      // acc.shares < 0 means an oversold position (e.g. a same-day sell listed
+      // above its buy): the buy first covers it, and only what's left is a
+      // holding, bought entirely at this price.
+      if (acc.shares < 0) acc.avgCost = tx.price;
+      else acc.avgCost = newShares > 0 ? (acc.shares * acc.avgCost + txShares * tx.price) / newShares : 0;
       acc.shares = newShares;
     } else {
       const soldShares = Math.min(acc.shares, txShares);
@@ -111,7 +109,11 @@ export function processTransactions(transactions: Transaction[]): ProcessedTrans
       const remainingValue = Math.abs(remainingShares) * tx.price;
       const dustThreshold =
         CURRENCY_FOR_ASSET_CLASS[tx.assetClass] === 'TWD' ? DUST_VALUE_THRESHOLD_USD * APPROX_USD_TO_TWD : DUST_VALUE_THRESHOLD_USD;
-      acc.shares = remainingValue <= dustThreshold ? 0 : remainingShares;
+      const isDust = remainingValue <= dustThreshold;
+      if (remainingShares < 0 && !isDust) {
+        oversold.push({ date: tx.date, symbol: tx.symbol, missingShares: -remainingShares });
+      }
+      acc.shares = isDust ? 0 : remainingShares;
       if (acc.shares <= 0) acc.openedAt = null;
     }
     acc.assetClass = tx.assetClass;
@@ -124,5 +126,5 @@ export function processTransactions(transactions: Transaction[]): ProcessedTrans
     if (acc.shares <= 0) continue;
     holdings.push({ symbol, shares: acc.shares, avgCost: acc.avgCost, assetClass: acc.assetClass, name: acc.name });
   }
-  return { holdings, realizedGains };
+  return { holdings, realizedGains, oversold };
 }

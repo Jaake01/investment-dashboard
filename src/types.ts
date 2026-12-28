@@ -12,19 +12,13 @@ export const ASSET_CLASS_LABELS: Record<AssetClass, string> = {
   other: '其他',
 };
 
-export type Currency = 'USD' | 'TWD' | 'USDC';
+export type Currency = 'USD' | 'TWD';
 
-export const CURRENCY_LABELS: Record<Currency, string> = {
-  USD: 'USD',
-  TWD: 'TWD',
-  USDC: 'U',
-};
-
-// USDC is a USD-pegged stablecoin, treated as 1:1 with USD for conversion purposes.
+// Crypto is quoted against USDT/USDC, which this app treats as 1:1 with USD.
 export const CURRENCY_FOR_ASSET_CLASS: Record<AssetClass, Currency> = {
   us_stock: 'USD',
   tw_stock: 'TWD',
-  crypto: 'USDC',
+  crypto: 'USD',
   cash: 'TWD',
   other: 'TWD',
 };
@@ -42,6 +36,10 @@ export interface Holding {
 
 export type Theme = 'light' | 'dark' | 'system';
 
+// Which colour means "up": 'red' is the Taiwan/China/Japan convention,
+// 'green' the US/crypto one.
+export type UpColor = 'red' | 'green';
+
 export interface Settings {
   sheetUrl: string;
   // Optional: CSV published from the GAS-maintained "股價歷史" Google Sheet
@@ -58,11 +56,16 @@ export interface Settings {
   cashLedgerSheetUrl: string;
   // Optional: CSV published from a "每日資產數據" Google Sheet tab — computed
   // from the 交易紀錄 ledger plus historical GOOGLEFINANCE prices by an
-  // external Apps Script. The only source of past days (see
-  // useRemoteSnapshots); without it there is no history.
+  // external Apps Script. The record for all past days when set; without it,
+  // this browser records each day it is open (see PortfolioContext).
   dailyAssetSheetUrl: string;
   // 'system' follows the OS/browser prefers-color-scheme; 'light'/'dark' force it.
   theme: Theme;
+  upColor: UpColor;
+  // Target share (0-100) per asset class, for the 再平衡 card. Empty = not set.
+  targetAllocation: Partial<Record<AssetClass, number>>;
+  // Total-assets goal in TWD; 0 = not set.
+  goalTwd: number;
 }
 
 export interface PriceEntry {
@@ -91,12 +94,12 @@ export interface Snapshot {
   date: string;
   totalValue: number; // TWD, whole-portfolio market value (used by the trend chart)
   // Optional because snapshots recorded before cost tracking was added don't
-  // have it — every 較昨日 site falls back to "—" for those, the same way it
-  // already does when there's no previous snapshot at all. Cash-ledger
+  // have it — the 損益 chart and performance figures skip those. Cash-ledger
   // balances count at face value (cost === value), contributing 0% gain.
   totalCost?: number; // TWD, whole-portfolio cost basis
-  classValues?: Partial<Record<AssetClass, number>>; // native currency, per asset class (market value)
-  classCostValues?: Partial<Record<AssetClass, number>>; // native currency, per asset class (cost basis)
+  // Native currency of each class (現金 in TWD, since it can mix currencies).
+  classValues?: Partial<Record<AssetClass, number>>; // market value
+  classCostValues?: Partial<Record<AssetClass, number>>; // cost basis
 }
 
 export interface ImportedHoldingRow {

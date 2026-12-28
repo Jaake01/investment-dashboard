@@ -1,10 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-Hant-TW">
   <head>
     <meta charset="UTF-8" />
+    <title>投資儀表板</title>
+    <meta name="description" content="台股、美股、加密貨幣與現金，自動更新報價並換算成台幣，一個畫面看完。" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f3eee4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1b1916" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-title" content="投資儀表板" />
+    <meta property="og:title" content="投資儀表板" />
+    <meta property="og:description" content="台股、美股、加密貨幣與現金，一個畫面看完。" />
+    <meta property="og:type" content="website" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>投資儀表板 Investment Dashboard</title>
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      // Before the first paint, so a dark-theme user doesn't get a white flash.
+      // AppShell keeps these attributes up to date afterwards.
+      try {
+        var s = JSON.parse(localStorage.getItem('invdash:settings:v1')) || {};
+        if (s.theme === 'light' || s.theme === 'dark') document.documentElement.dataset.theme = s.theme;
+        if (s.upColor) document.documentElement.dataset.up = s.upColor;
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

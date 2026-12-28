@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fetchAndParseSheet } from '../src/lib/csv';
 import { fetchBinanceDailyBars } from '../src/lib/binanceQuotes';
-import { closeOn, fetchDailyBarsFor, fetchUsdToTwdBars, type DailyBar } from '../src/lib/chartQuotes';
+import { closeOn, fetchChartQuotes, fetchDailyBarsFor, fetchUsdToTwdBars, type DailyBar } from '../src/lib/chartQuotes';
 import { processTransactions } from '../src/lib/transactions';
 import {
   computeClassCostValues,
@@ -72,21 +72,47 @@ async function main() {
 
   const usdToTwdBars = await withRetry(fetchUsdToTwdBars);
   const barsBySymbol = new Map<string, DailyBar[]>();
+  const assetClassOf = new Map<string, ImportedHoldingRow['assetClass']>();
   for (const date of dates) {
     for (const row of rowsOn(date)) {
       if (barsBySymbol.has(row.symbol)) continue;
+      assetClassOf.set(row.symbol, row.assetClass);
       barsBySymbol.set(row.symbol, await withRetry(() => fetchBars(row)));
     }
   }
 
+  // Holdings that haven't traded lately have no bars at all.
+  const barless = [...barsBySymbol].filter(([, bars]) => bars.length === 0).map(([symbol]) => symbol);
+  const idle = new Set(
+    (await withRetry(() => fetchChartQuotes(barless.map((symbol) => ({ symbol, assetClass: assetClassOf.get(symbol) }))))).idle,
+  );
+
   let snapshots: Snapshot[] = existsSync(OUTPUT_PATH) ? JSON.parse(readFileSync(OUTPUT_PATH, 'utf-8')) : [];
+  // The price behind the last snapshot before `date`, for a symbol with no
+  // trade since: it's idle, or its first bar in the window is after `date`.
+  const carriedPrice = (symbol: string, date: string): number | undefined => {
+    const firstBar = barsBySymbol.get(symbol)?.[0];
+    const untraded = firstBar ? firstBar.t > Date.parse(`${date}T00:00:00Z`) : idle.has(symbol);
+    if (!untraded) return undefined;
+    const previous = snapshots.filter((s) => s.date < date && s.symbolValues?.[symbol]).at(-1);
+    if (!previous) return undefined;
+    const shares = rowsOn(previous.date)
+      .filter((row) => row.symbol === symbol)
+      .reduce((sum, row) => sum + row.shares, 0);
+    return shares > 0 ? previous.symbolValues![symbol] / shares : undefined;
+  };
+
   for (const date of dates) {
     const holdings: Holding[] = rowsOn(date).map((row) => ({ ...row, id: row.symbol, source: 'import' }));
     const prices: Record<string, PriceEntry> = {};
     const missing: string[] = [];
     for (const { symbol, assetClass } of holdings) {
       // Crypto trades every day, so a missing bar is a gap, not a holiday.
-      const price = closeOn(barsBySymbol.get(symbol) ?? [], date, assetClass === 'crypto' ? 0 : undefined);
+      let price = closeOn(barsBySymbol.get(symbol) ?? [], date, assetClass === 'crypto' ? 0 : undefined);
+      if (price === undefined && assetClass !== 'crypto') {
+        price = carriedPrice(symbol, date);
+        if (price !== undefined) console.log(`${date}: ${symbol} hasn't traded lately, keeping its last price ${price.toFixed(2)}`);
+      }
       if (price === undefined) missing.push(symbol);
       else prices[symbol] = { symbol, price, updatedAt: new Date().toISOString() };
     }

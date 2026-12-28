@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePortfolio } from '../context/PortfolioContext';
 import { fetchBinanceQuotes } from '../lib/binanceQuotes';
-import { fetchChartFxRates, fetchChartQuotes } from '../lib/chartQuotes';
+import { carryForward, fetchChartFxRates, fetchChartQuotes } from '../lib/chartQuotes';
 import { buildSnapshotInput } from '../lib/snapshotInput';
 import type { AssetClass, PriceEntry } from '../types';
 
@@ -71,6 +71,11 @@ export function useQuoteAutoRefresh(): QuoteAutoRefreshState {
 
         const s = latest.current;
         const entries: PriceEntry[] = [...(binance?.entries ?? []), ...(chart?.entries ?? [])];
+        for (const symbol of chart?.idle ?? []) {
+          const previous = s.prices[symbol];
+          if (previous) entries.push(carryForward(previous));
+          else failures.push(`${symbol}（近期無成交，也沒有先前的報價）`);
+        }
         if (entries.length > 0) s.applyPriceUpdates(entries);
         const usdToTwd = fx?.usdToTwd ?? s.fxRate?.usdToTwd;
         const jpyToTwd = fx?.jpyToTwd ?? s.fxRate?.jpyToTwd;

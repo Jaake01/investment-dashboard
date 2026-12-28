@@ -6,9 +6,6 @@ export interface SnapshotInput {
   totalCost?: number;
   classValues: Partial<Record<AssetClass, number>>;
   classCostValues?: Partial<Record<AssetClass, number>>;
-  // Only the daily-snapshot script still fills these in; nothing on the page reads them.
-  symbolValues?: Record<string, number>;
-  symbolCostValues?: Record<string, number>;
 }
 
 export function recordSnapshot(snapshots: Snapshot[], input: SnapshotInput, date: string = todayDateString()): Snapshot[] {

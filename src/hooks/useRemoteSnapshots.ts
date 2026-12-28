@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePortfolio } from '../context/PortfolioContext';
-import { REMOTE_SNAPSHOTS_URL } from '../lib/config';
 import { CsvImportError, parseDailyAssetCsv } from '../lib/csv';
 import type { Snapshot } from '../types';
 
@@ -26,20 +25,9 @@ async function fetchSheetHistory(url: string): Promise<Snapshot[]> {
   return parseDailyAssetCsv(await res.text());
 }
 
-// Written once a day by .github/workflows/daily-snapshot.yml.
-async function fetchActionHistory(): Promise<Snapshot[]> {
-  const res = await fetch(REMOTE_SNAPSHOTS_URL, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const raw = (await res.json()) as Snapshot[];
-  // Old runs left rows with a null total when the FX rate was missing.
-  return Array.isArray(raw) ? raw.filter((s) => Number.isFinite(s.totalValue)) : [];
-}
-
 // Loads the portfolio's past days. The 每日資產數據 Sheet (computed daily by
 // its Apps Script from the 交易紀錄 ledger) is the record; nothing is kept in
-// the browser. The GitHub Action's totals leave out the 現金帳戶 balance, so
-// its history is requested only when no Sheet is configured, never mixed into
-// it or substituted when it fails to load.
+// the browser. Without a Sheet there's no history, only today's record.
 // Mounted once, in Layout.
 export function useRemoteSnapshots(): RemoteSnapshotsState {
   const { settings, setSnapshotHistory } = usePortfolio();
@@ -58,7 +46,7 @@ export function useRemoteSnapshots(): RemoteSnapshotsState {
       if (inFlight || document.hidden || Date.now() - lastSuccessMs < REFETCH_INTERVAL_MS) return;
       inFlight = true;
       try {
-        const history = sheetUrl ? await fetchSheetHistory(sheetUrl) : await fetchActionHistory();
+        const history = sheetUrl ? await fetchSheetHistory(sheetUrl) : [];
         if (cancelled) return;
         setHistoryRef.current(history);
         lastSuccessMs = Date.now();
@@ -69,7 +57,7 @@ export function useRemoteSnapshots(): RemoteSnapshotsState {
         setState((prev) => ({
           ...prev,
           checked: true,
-          error: `${sheetUrl ? '每日資產數據 Sheet' : '每日快照'}讀取失敗${reason}，稍後會再試`,
+          error: `每日資產數據 Sheet 讀取失敗${reason}，稍後會再試`,
         }));
       } finally {
         inFlight = false;

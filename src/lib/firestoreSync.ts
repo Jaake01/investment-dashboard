@@ -9,7 +9,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import type { Holding, SyncableSettings } from '../types';
+import type { Holding, Settings } from '../types';
 
 // Firestore's hard limit per writeBatch().
 const BATCH_LIMIT = 500;
@@ -53,10 +53,10 @@ export function subscribeHoldings(uid: string, cb: (changes: DocChange<Holding>[
 
 export function subscribeSettings(
   uid: string,
-  cb: (data: SyncableSettings | null, isLocalEcho: boolean) => void,
+  cb: (data: Settings | null, isLocalEcho: boolean) => void,
 ): Unsubscribe {
   return onSnapshot(settingsDocRef(uid), (snap) => {
-    cb(snap.exists() ? (snap.data() as SyncableSettings) : null, snap.metadata.hasPendingWrites);
+    cb(snap.exists() ? (snap.data() as Settings) : null, snap.metadata.hasPendingWrites);
   });
 }
 
@@ -68,7 +68,7 @@ export async function deleteHoldingDoc(uid: string, id: string): Promise<void> {
   await deleteDoc(doc(db, 'users', uid, 'holdings', id));
 }
 
-export async function writeSettingsDoc(uid: string, settings: SyncableSettings): Promise<void> {
+export async function writeSettingsDoc(uid: string, settings: Settings): Promise<void> {
   await setDoc(settingsDocRef(uid), settings);
 }
 

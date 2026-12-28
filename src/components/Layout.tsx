@@ -28,7 +28,7 @@ export function Layout() {
   // to SettingsPanel: only the instance that ran the sync knows whether it
   // failed. Quotes and FX
   // refresh once a minute (free sources, no quota); the button in
-  // RefreshControl does the same on demand, plus the fallback sources.
+  // RefreshControl does the same on demand, plus the 股價歷史 Sheet fallback.
   const autoSync = useAutoSync();
   useCashLedger();
   const history = useRemoteSnapshots();

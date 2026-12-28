@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import { usePortfolio } from '../context/PortfolioContext';
-import { getProvider, PriceFetchError } from '../lib/priceProviders';
 import { CsvImportError } from '../lib/csv';
 import { fetchPriceHistorySheet, lookupQuote } from '../lib/priceHistorySheet';
 import { fetchBinanceQuotes } from '../lib/binanceQuotes';
@@ -8,34 +7,19 @@ import { carryForward, fetchChartQuotes } from '../lib/chartQuotes';
 import { looksLikeTwSymbol } from '../lib/symbolClass';
 import { buildSnapshotInput } from '../lib/snapshotInput';
 import { useFxRate } from './useFxRate';
-import { activeApiKeyFor, type PriceEntry } from '../types';
-
-// Twelve Data paces itself internally now (see the shared throttle in
-// lib/priceProviders/twelvedata.ts, which also covers useFxRate's calls) —
-// pacing it again here on top of that would just double the wait for no
-// reason. Finnhub has no such shared throttle, so it still paces itself here.
-const REQUEST_DELAY_MS: Record<string, number> = {
-  finnhub: 250,
-  twelvedata: 0,
-};
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+import type { PriceEntry } from '../types';
 
 // The 「立即刷新報價」 button (RefreshControl): fetches every holding's quote
 // once and records today's snapshot. Stocks come from my-chart's quote worker,
-// with the 股價歷史 Sheet (TW only) and Twelve Data/Finnhub as fallbacks;
-// crypto from Binance. Both also refresh once a minute in the background
-// (useQuoteAutoRefresh), without the fallbacks.
+// with the 股價歷史 Sheet as a fallback for TW symbols; crypto from Binance. Both also refresh once a minute in the background
+// (useQuoteAutoRefresh), without the fallback.
 export function usePrices() {
   const { holdings, settings, prices, cashBalances, applyPriceUpdates, recordCurrentSnapshot } = usePortfolio();
   const { effectiveUsdToTwd, effectiveJpyToTwd } = useFxRate();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  // A refresh can run for minutes (Twelve Data pacing); by the time it
-  // records the snapshot, crypto has likely moved on (applied right away
-  // below, and by useQuoteAutoRefresh every minute). Reading prices through
+  // By the time this records the snapshot, other prices may have moved on
+  // (crypto applied right away below, useQuoteAutoRefresh every minute). Reading prices through
   // this ref picks those up instead of the click-time `prices`.
   const pricesRef = useRef(prices);
   pricesRef.current = prices;
@@ -53,7 +37,7 @@ export function usePrices() {
     const fetchErrors: string[] = [];
 
     // Crypto first, from Binance in one request. Anything Binance has no
-    // USDT pair for (or a Binance outage) falls through to the provider.
+    // USDT pair for (or a Binance outage) falls through to my-chart below.
     const cryptoSymbols = allSymbols.filter((symbol) =>
       holdings.some((h) => h.symbol.trim() === symbol && h.assetClass === 'crypto'),
     );
@@ -62,14 +46,13 @@ export function usePrices() {
     if (cryptoSymbols.length > 0) {
       try {
         const { entries } = await fetchBinanceQuotes(cryptoSymbols);
-        // Shown right away rather than after the stock loop below, which
-        // Twelve Data's 8s-per-request pacing can stretch to minutes.
+        // Shown right away rather than after the stock quotes below.
         if (entries.length > 0) applyPriceUpdates(entries);
         cryptoEntries = entries;
         const covered = new Set(entries.map((e) => e.symbol));
         staleSymbols = allSymbols.filter((symbol) => !covered.has(symbol));
       } catch {
-        // Leave crypto to the provider below.
+        // Leave crypto to my-chart below.
       }
     }
 
@@ -91,12 +74,11 @@ export function usePrices() {
         remainingSymbols = remainingSymbols.filter((symbol) => !covered.has(symbol));
       } catch {
         chartComplete = false;
-        fetchErrors.push('my-chart 報價服務無法連線，改試備援來源');
+        fetchErrors.push('my-chart 報價服務無法連線');
       }
     }
 
-    // Fallback for TW symbols: the GAS-maintained 股價歷史 Sheet, since
-    // Finnhub/Twelve Data's free tiers don't reliably cover TWSE. Never used
+    // Fallback for TW symbols: the GAS-maintained 股價歷史 Sheet. Never used
     // for US symbols: it's written once a day (~06:36 台灣時間), so until then
     // its latest row is still the close before last. Matched by symbol, not
     // assetClass, since a TW high-dividend ETF tracked under 現金 is still
@@ -125,28 +107,7 @@ export function usePrices() {
     });
 
     if (remainingSymbols.length > 0) {
-      const provider = getProvider(settings.priceProvider);
-      const apiKey = activeApiKeyFor(settings);
-      if (!provider) {
-        fetchErrors.push(`${remainingSymbols.join('、')}：抓不到報價，且未設定備援報價來源`);
-      } else if (!apiKey.trim()) {
-        fetchErrors.push(`${remainingSymbols.join('、')}：抓不到報價，且備援報價來源未填 API key`);
-      } else {
-        const delay = REQUEST_DELAY_MS[provider.id] ?? 1000;
-        for (let i = 0; i < remainingSymbols.length; i++) {
-          const symbol = remainingSymbols[i];
-          const assetClass = holdings.find((h) => h.symbol.trim() === symbol)?.assetClass;
-          try {
-            const { price, changePercent } = await provider.fetchQuote(symbol, apiKey, assetClass);
-            fetchedEntries.push({ symbol, price, changePercent, updatedAt: new Date().toISOString() });
-          } catch (err) {
-            fetchErrors.push(err instanceof PriceFetchError ? err.message : `${symbol}：報價失敗`);
-          }
-          if (i < remainingSymbols.length - 1) {
-            await sleep(delay);
-          }
-        }
-      }
+      fetchErrors.push(`${remainingSymbols.join('、')}：抓不到報價`);
     }
 
     if (fetchedEntries.length > 0) applyPriceUpdates(fetchedEntries);
@@ -169,11 +130,7 @@ export function usePrices() {
       if (snapshot) recordCurrentSnapshot(snapshot);
     }
 
-    // Deduped — a flat-rate-limit failure (see twelvedata.ts's 429 handling)
-    // throws the exact same message for every stale symbol in this refresh,
-    // which would otherwise show as N near-identical entries instead of one
-    // recognizable line.
-    setErrors(Array.from(new Set(fetchErrors)));
+    setErrors(fetchErrors);
     setIsRefreshing(false);
   };
 

@@ -15,7 +15,7 @@
 
 1. **手動輸入**：透過表單新增/編輯持股（股數、平均成本、資產類別）。
 2. **Google Sheet 匯入**：在 Google Sheet 用「檔案 → 共用 → 發布到網路」發布為 CSV，把產生的網址貼到「設定」面板，貼上後立即讀取，之後網頁開著時每 15 分鐘自動同步。CSV 需要 `symbol`、`shares`、`avgCost` 欄位，`assetClass`、`name` 選填。Sheet 裡已賣光的持股會自動移除，Sheet 沒有的手動持股不受影響。
-3. **即時報價**：點「立即刷新報價」，股票與匯率來自 [my-chart](https://github.com/Jaake01/my-chart) 的 Cloudflare Worker（Yahoo Finance，不需 key），加密貨幣來自 Binance。抓不到時才用備援：在「設定」面板選擇 Finnhub 或 Twelve Data 並填入自己的免費 API key。API key 只存在瀏覽器 localStorage。
+3. **即時報價**：點「立即刷新報價」，股票與匯率來自 [my-chart](https://github.com/Jaake01/my-chart) 的 Cloudflare Worker（Yahoo Finance，不需 key），加密貨幣來自 Binance。台股抓不到時，改用「股價歷史」Sheet 的收盤價（有設定時）。
 
 ## 本地開發
 

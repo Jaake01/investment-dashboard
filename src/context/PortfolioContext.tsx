@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { FxRate, Holding, ImportedHoldingRow, PriceEntry, Settings, Snapshot, Transaction } from '../types';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { useCloudSync, type SyncStatus } from '../hooks/useCloudSync';
@@ -16,14 +16,20 @@ import { DEFAULT_SHEET_URL } from '../lib/config';
 // there's no meaningful confidentiality being traded away here.
 const DEFAULT_SETTINGS: Settings = {
   sheetUrl: DEFAULT_SHEET_URL,
-  priceProvider: 'none',
-  finnhubApiKey: '',
-  twelveDataApiKey: '',
   priceHistorySheetUrl: '',
   cashLedgerSheetUrl: '',
   dailyAssetSheetUrl: '',
   theme: 'system',
 };
+
+// Left behind by the removed Finnhub/Twelve Data fallback. The API keys are
+// secrets that must never reach Firestore, so they're dropped on read and
+// cleared from localStorage.
+const REMOVED_SETTINGS_KEYS = ['apiKey', 'priceProvider', 'finnhubApiKey', 'twelveDataApiKey'];
+
+function withoutRemovedKeys(stored: Settings): Settings {
+  return Object.fromEntries(Object.entries(stored).filter(([key]) => !REMOVED_SETTINGS_KEYS.includes(key))) as unknown as Settings;
+}
 
 export type NewHoldingInput = Omit<Holding, 'id' | 'source'>;
 
@@ -59,27 +65,10 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   // saved by an older version of the app that's missing fields added since
   // (e.g. priceHistorySheetUrl) — reading those as `undefined` instead of '' broke
   // every `.trim()` call on them. This self-heals regardless of what's stored.
-  const settings = useMemo<Settings>(() => {
-    // One-time migration: versions before the per-provider key split stored a
-    // single shared `apiKey` regardless of which provider was selected. Move
-    // it into whichever provider it currently belongs to — then drop the
-    // legacy field entirely rather than leaving it in `settings`, since the
-    // next setSettings() call spreads `settings` back into storage; keeping
-    // it around would make it resurface and get misapplied again the next
-    // time the provider changes (it doesn't track *which* provider it was
-    // originally saved for, so re-checking it against a later provider
-    // choice would silently reassign a stale key to the wrong one).
-    const { apiKey: legacyApiKey, ...rest } = storedSettings as Partial<Settings> & { apiKey?: string };
-    const merged: Settings = { ...DEFAULT_SETTINGS, ...rest };
-    if (legacyApiKey) {
-      if (merged.priceProvider === 'finnhub' && !merged.finnhubApiKey) {
-        merged.finnhubApiKey = legacyApiKey;
-      } else if (merged.priceProvider === 'twelvedata' && !merged.twelveDataApiKey) {
-        merged.twelveDataApiKey = legacyApiKey;
-      }
-    }
-    return merged;
-  }, [storedSettings]);
+  const settings = useMemo<Settings>(() => ({ ...DEFAULT_SETTINGS, ...withoutRemovedKeys(storedSettings) }), [storedSettings]);
+  useEffect(() => {
+    if (REMOVED_SETTINGS_KEYS.some((key) => key in storedSettings)) setSettingsState(withoutRemovedKeys);
+  }, [storedSettings, setSettingsState]);
   const [prices, setPrices] = useLocalStorage<Record<string, PriceEntry>>(storageKey('prices'), {});
   // In memory only, never persisted or synced: past days are read from the
   // 每日資產數據 Sheet on every load (useRemoteSnapshots), today is computed

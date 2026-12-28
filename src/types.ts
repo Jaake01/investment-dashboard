@@ -40,21 +40,13 @@ export interface Holding {
   notes?: string;
 }
 
-export type PriceProviderId = 'finnhub' | 'twelvedata' | 'none';
-
 export type Theme = 'light' | 'dark' | 'system';
 
 export interface Settings {
   sheetUrl: string;
-  priceProvider: PriceProviderId;
-  // Each provider remembers its own key, so switching priceProvider doesn't
-  // require re-pasting whichever one you used before.
-  finnhubApiKey: string;
-  twelveDataApiKey: string;
   // Optional: CSV published from the GAS-maintained "股價歷史" Google Sheet
   // tab (symbol/date/close). Fallback for TW symbols my-chart's quote worker
-  // (lib/chartQuotes.ts) can't quote; tried before priceProvider, whose free
-  // tiers don't reliably cover TWSE. Used to be a separate tab with a live GOOGLEFINANCE
+  // (lib/chartQuotes.ts) can't quote. Used to be a separate tab with a live GOOGLEFINANCE
   // formula, but that only recalculates when the sheet is opened, so it went
   // stale silently; 股價歷史 is written by a scheduled trigger instead, so
   // it's only ever as stale as "days since the trigger last ran".
@@ -71,25 +63,6 @@ export interface Settings {
   dailyAssetSheetUrl: string;
   // 'system' follows the OS/browser prefers-color-scheme; 'light'/'dark' force it.
   theme: Theme;
-}
-
-// The API key for whichever provider is currently selected.
-export function activeApiKeyFor(settings: Settings): string {
-  if (settings.priceProvider === 'finnhub') return settings.finnhubApiKey;
-  if (settings.priceProvider === 'twelvedata') return settings.twelveDataApiKey;
-  return '';
-}
-
-// The API key fields are real secrets — Firestore security rules only gate
-// client access, not the project owner's own Console/admin access, so these
-// three never leave the browser. Everything else in Settings is safe to sync.
-const NON_SYNCABLE_SETTINGS_KEYS = ['finnhubApiKey', 'twelveDataApiKey'] as const;
-export type SyncableSettings = Omit<Settings, (typeof NON_SYNCABLE_SETTINGS_KEYS)[number]>;
-
-export function toSyncableSettings(settings: Settings): SyncableSettings {
-  const copy: Partial<Settings> = { ...settings };
-  for (const key of NON_SYNCABLE_SETTINGS_KEYS) delete copy[key];
-  return copy as SyncableSettings;
 }
 
 export interface PriceEntry {

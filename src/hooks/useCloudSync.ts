@@ -10,7 +10,7 @@ import {
   writeHolding,
   writeSettingsDoc,
 } from '../lib/firestoreSync';
-import { toSyncableSettings, type Holding, type Settings } from '../types';
+import type { Holding, Settings } from '../types';
 
 export type SyncStatus = 'offline' | 'idle' | 'syncing' | 'error';
 
@@ -102,7 +102,7 @@ export function useCloudSync({ holdings, setHoldings, settings, setSettingsState
       if (!settingsReady) {
         settingsReady = true;
         if (data === null) {
-          writeSettingsDoc(uid, toSyncableSettings(settingsRef.current)).catch(reportError);
+          writeSettingsDoc(uid, settingsRef.current).catch(reportError);
         } else {
           setSettingsState((prev) => ({ ...prev, ...data }));
         }
@@ -147,7 +147,7 @@ export function useCloudSync({ holdings, setHoldings, settings, setSettingsState
     if (!user) return;
     if (settingsDebounceRef.current) clearTimeout(settingsDebounceRef.current);
     settingsDebounceRef.current = setTimeout(() => {
-      writeSettingsDoc(user.uid, toSyncableSettings(nextSettings)).catch(reportError);
+      writeSettingsDoc(user.uid, nextSettings).catch(reportError);
     }, SETTINGS_PUSH_DEBOUNCE_MS);
   };
 

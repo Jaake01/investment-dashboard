@@ -28,10 +28,7 @@ export function RefreshControl({ autoRefresh, historyError }: { autoRefresh: Quo
   // button moved out of 設定 into the global header, so a failure needs to be
   // visible without switching tabs, otherwise a failed refresh looks
   // identical to a successful one that just returned unchanged prices.
-  // Deduped — a flat-rate-limit failure (see twelvedata.ts's 429 handling)
-  // throws the exact same message for both the price loop and the FX rate
-  // (both hit Twelve Data), which would otherwise double up here even
-  // though priceErrors is already deduped within itself.
+  // Deduped, since the button and the once-a-minute refresh can report the same failure.
   const refreshErrors = Array.from(new Set([...priceErrors, fxError, cashLedgerError, autoRefresh.error, historyError].filter((e): e is string => Boolean(e))));
 
   const handleRefreshAll = async () => {

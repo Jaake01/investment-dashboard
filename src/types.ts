@@ -58,9 +58,8 @@ export interface Settings {
   cashLedgerSheetUrl: string;
   // Optional: CSV published from a "每日資產數據" Google Sheet tab — computed
   // from the 交易紀錄 ledger plus historical GOOGLEFINANCE prices by an
-  // external Apps Script, so it can backfill history from further back than
-  // the daily-snapshot GitHub Action has been running. The record for all
-  // past days when set (see useRemoteSnapshots).
+  // external Apps Script. The only source of past days (see
+  // useRemoteSnapshots); without it there is no history.
   dailyAssetSheetUrl: string;
   // 'system' follows the OS/browser prefers-color-scheme; 'light'/'dark' force it.
   theme: Theme;
@@ -98,8 +97,6 @@ export interface Snapshot {
   totalCost?: number; // TWD, whole-portfolio cost basis
   classValues?: Partial<Record<AssetClass, number>>; // native currency, per asset class (market value)
   classCostValues?: Partial<Record<AssetClass, number>>; // native currency, per asset class (cost basis)
-  symbolValues?: Record<string, number>; // native currency, per holding symbol (market value)
-  symbolCostValues?: Record<string, number>; // native currency, per holding symbol (cost basis)
 }
 
 export interface ImportedHoldingRow {

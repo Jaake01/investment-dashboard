@@ -123,27 +123,6 @@ export function computeClassCostValues(metrics: HoldingMetrics[]): Partial<Recor
   return map;
 }
 
-// Native-currency totals per holding symbol, for recording into a snapshot.
-export function computeSymbolValues(metrics: HoldingMetrics[]): Record<string, number> {
-  const map: Record<string, number> = {};
-  for (const m of metrics) {
-    if (m.marketValue <= 0 || !m.holding.symbol) continue;
-    map[m.holding.symbol] = (map[m.holding.symbol] ?? 0) + m.marketValue;
-  }
-  return map;
-}
-
-// Same grouping as computeSymbolValues, but cost basis instead of market
-// value — the other half of a snapshot's gain% (see computeGainPct).
-export function computeSymbolCostValues(metrics: HoldingMetrics[]): Record<string, number> {
-  const map: Record<string, number> = {};
-  for (const m of metrics) {
-    if (m.marketValue <= 0 || !m.holding.symbol) continue;
-    map[m.holding.symbol] = (map[m.holding.symbol] ?? 0) + m.costValue;
-  }
-  return map;
-}
-
 export function computePreviousClassValue(
   snapshots: Snapshot[],
   assetClass: AssetClass,

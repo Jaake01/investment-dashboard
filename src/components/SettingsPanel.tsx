@@ -155,7 +155,7 @@ export function SettingsPanel({ history, autoSync }: { history: RemoteSnapshotsS
           歷史趨勢與「較昨日」的唯一來源，每次開啟網頁都直接從這裡讀取，瀏覽器不另存歷史資料；今天的數字則用即時報價當場計算。
           由 Apps Script 每天依照「交易紀錄」分頁＋歷史股價算出每一天的市值與成本。
           「檔案 → 共用 → 發布到網路」，只選「每日資產數據」分頁、格式選 CSV，把產生的網址貼在下方。
-          沒有填網址時，才會改用 GitHub Actions 的每日記錄（不含現金帳戶餘額）。
+          沒有填網址時，不會有歷史趨勢和「較昨日」（持倉圖個股的「較昨日」除外）。
         </p>
         <div className="settings-row">
           <input

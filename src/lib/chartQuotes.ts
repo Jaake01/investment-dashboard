@@ -161,11 +161,13 @@ export async function fetchChartQuotes(
       const [candidate, ...rest] = candidates;
       const workerQuote = result.quotes[candidate];
       const bars = workerQuote?.bars ?? [];
-      const quote = bars.length > 0 ? toQuote(bars, summary[candidate]) : undefined;
+      const quote = workerQuote?.bars ? toQuote(bars, summary[candidate]) : undefined;
       if (quote) {
         entries.push({ symbol, ...quote, updatedAt });
         resolvedCandidate.set(symbol, candidate);
-      } else if (workerQuote && !isNotFound(workerQuote)) complete = false;
+      } else if (workerQuote && !workerQuote.bars && !isNotFound(workerQuote)) complete = false;
+      // Unknown symbol, or an empty list: no trade in the worker's 5 days (some
+      // ETNs go that long). Not a failure; the last known price stays in use.
       else if (rest.length > 0) next.push({ symbol, candidates: rest });
     }
     pending = next;

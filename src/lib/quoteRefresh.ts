@@ -1,11 +1,8 @@
 import type { FxRate, Holding, PriceEntry, Settings } from '../types';
-import { activeApiKeyFor } from '../types';
 import { fetchBinanceQuotes } from './binanceQuotes';
 import { carryForward, fetchChartFxRates, fetchChartQuotes, isCurrencyCode } from './chartQuotes';
 import { CsvImportError } from './csv';
 import { fetchPriceHistorySheet, lookupQuote } from './priceHistorySheet';
-import { getProvider, PriceFetchError } from './priceProviders';
-import { fetchTwelveDataQuote } from './priceProviders/twelvedata';
 import { looksLikeTwSymbol } from './symbolClass';
 
 export interface QuoteRefreshResult {
@@ -38,8 +35,7 @@ export function quoteItemsFor(holdings: Holding[]): QuoteItem[] {
 // One pass over every quote plus FX, so a snapshot never mixes fresh crypto
 // with days-old stock prices. Crypto comes from Binance, stocks and FX from
 // my-chart's worker — both free, without a key, fine to call every minute.
-// `withFallbacks` (the refresh button) also tries the sources that have
-// quotas: the 股價歷史 Sheet, then Finnhub/Twelve Data.
+// `withFallbacks` (the refresh button) also tries the 股價歷史 Sheet.
 export async function refreshQuotes(
   items: QuoteItem[],
   settings: Settings,
@@ -47,7 +43,7 @@ export async function refreshQuotes(
   { withFallbacks }: { withFallbacks: boolean },
 ): Promise<QuoteRefreshResult> {
   const entries: PriceEntry[] = [];
-  const errors = new Set<string>(); // a Set: one quota error repeats for every symbol
+  const errors: string[] = [];
   let missing = items;
   const take = (found: PriceEntry[]) => {
     entries.push(...found);
@@ -72,7 +68,6 @@ export async function refreshQuotes(
     idle = chart?.idle ?? [];
   }
 
-  let { usdToTwd, jpyToTwd } = fx;
   if (withFallbacks) {
     // TW symbols only: the Sheet is written once a day (~06:36 台灣時間), so for
     // US symbols its latest row can still be the close before last. Matched by
@@ -88,7 +83,7 @@ export async function refreshQuotes(
           }),
         );
       } catch (err) {
-        errors.add(err instanceof CsvImportError ? err.message : '股價歷史 Sheet 讀取失敗');
+        errors.push(err instanceof CsvImportError ? err.message : '股價歷史 Sheet 讀取失敗');
       }
     }
   }
@@ -96,40 +91,20 @@ export async function refreshQuotes(
   // No recent trade and nothing in the Sheet: the last known price stands.
   take(missing.flatMap(({ symbol }) => (idle.includes(symbol) && prices[symbol] ? [carryForward(prices[symbol])] : [])));
 
-  if (withFallbacks) {
-    const apiKey = activeApiKeyFor(settings).trim();
-
-    const provider = getProvider(settings.priceProvider);
-    if (provider && apiKey) {
-      for (const { symbol, assetClass } of [...missing]) {
-        try {
-          const quote = await provider.fetchQuote(symbol, apiKey, assetClass);
-          take([{ symbol, ...quote, updatedAt: new Date().toISOString() }]);
-        } catch (err) {
-          errors.add(err instanceof PriceFetchError ? err.message : `${symbol}：報價失敗`);
-        }
-      }
-      if (provider.id === 'twelvedata') {
-        const fallbackRate = (pair: string) => fetchTwelveDataQuote(pair, apiKey).then((q) => q.price, () => undefined);
-        usdToTwd ??= await fallbackRate('USD/TWD');
-        jpyToTwd ??= await fallbackRate('JPY/TWD');
-      }
-    }
-  }
-
   // Valued at cost if there's no last price either; not something to record.
   const idleUnpriced = missing.filter((i) => idle.includes(i.symbol));
-  for (const { symbol } of idleUnpriced) errors.add(`${symbol}：近期無成交，也沒有先前的報價`);
+  for (const { symbol } of idleUnpriced) errors.push(`${symbol}：近期無成交，也沒有先前的報價`);
   const stocksCovered = (chartComplete && idleUnpriced.length === 0) || missing.length === 0;
-  if (!chartComplete && missing.length > 0) errors.add('股票報價暫時無法更新');
-  if (usdToTwd === undefined) errors.add('匯率暫時無法更新');
+  if (!chartComplete && missing.length > 0) errors.push('股票報價暫時無法更新');
+  const { usdToTwd, jpyToTwd } = fx;
+  if (usdToTwd === undefined) errors.push('匯率暫時無法更新');
   return {
     entries,
     usdToTwd,
     jpyToTwd,
     missing: missing.map((i) => i.symbol),
     complete: stocksCovered && usdToTwd !== undefined,
-    errors: Array.from(errors),
+    errors,
   };
 }
 

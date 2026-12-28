@@ -7,7 +7,7 @@ import { createDemoData } from '../src/lib/demo';
 import { formatCompact, formatMoney, formatPercent, formatPrice, formatShares, toneOf } from '../src/lib/format';
 import { buildPortfolioView } from '../src/lib/portfolioView';
 import { nextFxRate, quoteItemsFor, refreshQuotes } from '../src/lib/quoteRefresh';
-import { DEFAULT_SETTINGS, normalizeSettings } from '../src/lib/settings';
+import { DEFAULT_SETTINGS, hasRemovedSettings, normalizeSettings } from '../src/lib/settings';
 import { FX, holding } from './helpers';
 
 describe('formatting', () => {
@@ -37,7 +37,8 @@ describe('formatting', () => {
 
 describe('settings', () => {
   it('fills in what an older version did not have, and drops what it no longer uses', () => {
-    const settings = normalizeSettings({ sheetUrl: 'https://x', theme: 'dark', snapshotsUrl: 'https://y' });
+    const stored = { sheetUrl: 'https://x', theme: 'dark' as const, snapshotsUrl: 'https://y' };
+    const settings = normalizeSettings(stored);
     expect(settings).toMatchObject({ sheetUrl: 'https://x', theme: 'dark', upColor: 'red' });
     expect(settings).not.toHaveProperty('snapshotsUrl');
   });
@@ -45,18 +46,18 @@ describe('settings', () => {
     expect(normalizeSettings({})).toEqual(DEFAULT_SETTINGS);
     expect(DEFAULT_SETTINGS.sheetUrl).toBe('');
   });
-  it('moves the old shared API key to its provider', () => {
-    const settings = normalizeSettings({ priceProvider: 'finnhub', apiKey: 'k' });
-    expect(settings.finnhubApiKey).toBe('k');
-    expect(settings).not.toHaveProperty('apiKey');
+  it('drops API keys saved by older versions', () => {
+    const stored = { sheetUrl: 'https://x', priceProvider: 'finnhub', apiKey: 'a', finnhubApiKey: 'b', twelveDataApiKey: 'c' };
+    expect(hasRemovedSettings(stored)).toBe(true);
+    expect(normalizeSettings(stored)).toEqual({ ...DEFAULT_SETTINGS, sheetUrl: 'https://x' });
   });
 });
 
 describe('backup', () => {
-  const settings = { ...DEFAULT_SETTINGS, finnhubApiKey: 'secret', goalTwd: 5 };
+  const settings = { ...DEFAULT_SETTINGS, goalTwd: 5 };
   const text = createBackup([holding('A', 'us_stock', 1, 2)], settings, [{ date: '2026-01-01', totalValue: 1 }]);
-  it('round-trips without API keys', () => {
-    expect(text).not.toContain('secret');
+  it('round-trips, dropping API keys from an older file', () => {
+    expect(parseBackup(text.replace('"goalTwd"', '"finnhubApiKey": "secret", "goalTwd"')).settings).not.toHaveProperty('finnhubApiKey');
     const backup = parseBackup(text);
     expect(backup.holdings).toEqual([holding('A', 'us_stock', 1, 2)]);
     expect(backup.settings.goalTwd).toBe(5);

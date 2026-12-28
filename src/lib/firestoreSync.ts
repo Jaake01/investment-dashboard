@@ -1,6 +1,6 @@
 import type { Unsubscribe } from 'firebase/firestore';
 import { loadFirebase } from './firebase';
-import type { Holding, SyncableSettings } from '../types';
+import type { Holding, Settings } from '../types';
 
 // Firestore's hard limit per writeBatch().
 const BATCH_LIMIT = 500;
@@ -36,18 +36,18 @@ export async function subscribeHoldings(
 
 export async function subscribeSettings(
   uid: string,
-  onData: (data: Partial<SyncableSettings> | null, isLocalEcho: boolean) => void,
+  onData: (data: Partial<Settings> | null, isLocalEcho: boolean) => void,
   onError: (err: unknown) => void,
 ): Promise<Unsubscribe> {
   const { db, firestore } = await loadFirebase();
   return firestore.onSnapshot(
     firestore.doc(db, 'users', uid, 'settings', 'main'),
-    (snap) => onData(snap.exists() ? (snap.data() as Partial<SyncableSettings>) : null, snap.metadata.hasPendingWrites),
+    (snap) => onData(snap.exists() ? (snap.data() as Partial<Settings>) : null, snap.metadata.hasPendingWrites),
     onError,
   );
 }
 
-export async function writeSettingsDoc(uid: string, settings: SyncableSettings): Promise<void> {
+export async function writeSettingsDoc(uid: string, settings: Settings): Promise<void> {
   const { db, firestore } = await loadFirebase();
   await firestore.setDoc(firestore.doc(db, 'users', uid, 'settings', 'main'), settings);
 }

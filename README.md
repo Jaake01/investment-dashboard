@@ -28,7 +28,7 @@
 
 也可以不接 Sheet，直接在畫面上新增持股。沒有設定歷史來源時，會從第一天使用起在瀏覽器逐日記錄。
 
-報價每分鐘自動更新，不需要 key：股票與匯率來自 [my-chart](https://github.com/Jaake01/my-chart) 的 Cloudflare Worker（Yahoo Finance），加密貨幣來自 Binance。抓不到時可以改用 Finnhub 或 Twelve Data，自備的 API key 只存在瀏覽器，不會同步，也不會寫進備份檔。
+報價每分鐘自動更新，不需要 key：股票與匯率來自 [my-chart](https://github.com/Jaake01/my-chart) 的 Cloudflare Worker（Yahoo Finance），加密貨幣來自 Binance。台股抓不到時，可以改用「股價歷史」Sheet 的收盤價（選填）。
 
 ## 開發
 

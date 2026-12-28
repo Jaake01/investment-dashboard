@@ -8,7 +8,7 @@ import { createDemoData, isDemo } from '../lib/demo';
 import { mergeImportedHoldings } from '../lib/holdings';
 import { newId } from '../lib/id';
 import { buildPortfolioView, snapshotFromView, type PortfolioView } from '../lib/portfolioView';
-import { DEFAULT_SETTINGS, normalizeSettings } from '../lib/settings';
+import { DEFAULT_SETTINGS, hasRemovedSettings, normalizeSettings, withoutRemovedSettings } from '../lib/settings';
 import { upsertSnapshot, withToday } from '../lib/snapshots';
 import { storageKey } from '../lib/storage';
 import { processTransactions, type ProcessedTransactions } from '../lib/transactions';
@@ -60,6 +60,9 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   // Normalized on every read: storage may hold settings saved by an older
   // version that are missing fields added since.
   const settings = useMemo(() => normalizeSettings(storedSettings), [storedSettings]);
+  useEffect(() => {
+    if (hasRemovedSettings(storedSettings)) setStoredSettings(withoutRemovedSettings);
+  }, [storedSettings, setStoredSettings]);
   const [prices, setPrices] = useLocalStorage<Record<string, PriceEntry>>(storageKey('prices'), demo?.prices ?? {}, persist);
   const [fxRate, setFxRate] = useLocalStorage<FxRate | null>(storageKey('fxRate'), demo?.fxRate ?? null, persist);
   // Mirrors of the 現金帳戶 and 交易紀錄 Sheets, replaced wholesale on every

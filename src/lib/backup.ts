@@ -1,21 +1,20 @@
 import type { Holding, Settings, Snapshot } from '../types';
-import { ASSET_CLASSES, toSyncableSettings, type SyncableSettings } from '../types';
-import { migrateSettings } from './settings';
+import { ASSET_CLASSES } from '../types';
+import { withoutRemovedSettings } from './settings';
 
 export class BackupError extends Error {}
 
 export interface Backup {
   holdings: Holding[];
-  settings: Partial<SyncableSettings>;
+  settings: Partial<Settings>;
   localHistory: Snapshot[];
 }
 
 const FORMAT = 'investment-dashboard-backup';
 
-// API keys are left out: a backup file tends to end up in mail and cloud drives.
 export function createBackup(holdings: Holding[], settings: Settings, localHistory: Snapshot[]): string {
   return JSON.stringify(
-    { format: FORMAT, version: 1, exportedAt: new Date().toISOString(), holdings, settings: toSyncableSettings(settings), localHistory },
+    { format: FORMAT, version: 1, exportedAt: new Date().toISOString(), holdings, settings, localHistory },
     null,
     2,
   );
@@ -47,10 +46,9 @@ export function parseBackup(text: string): Backup {
   }
   if (raw?.format !== FORMAT || !Array.isArray(raw.holdings)) throw new BackupError('這不是本程式匯出的備份檔');
   if (!raw.holdings.every(isHolding)) throw new BackupError('備份檔的持股資料不完整，沒有匯入任何內容');
-  const { finnhubApiKey: _f, twelveDataApiKey: _t, ...settings } = migrateSettings((raw.settings ?? {}) as Partial<Settings>);
   return {
     holdings: raw.holdings,
-    settings,
+    settings: withoutRemovedSettings((raw.settings ?? {}) as Partial<Settings>),
     localHistory: Array.isArray(raw.localHistory) ? raw.localHistory.filter(isSnapshot) : [],
   };
 }

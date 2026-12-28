@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import { useAuth } from '../context/AuthContext';
 import { subscribeHoldings, subscribeSettings, writeHoldingChanges, writeSettingsDoc } from '../lib/firestoreSync';
 import { reconcileWithCloud } from '../lib/holdings';
-import { DEFAULT_SETTINGS, migrateSettings } from '../lib/settings';
+import { DEFAULT_SETTINGS, withoutRemovedSettings } from '../lib/settings';
 import { loadFromStorage, saveToStorage, storageKey } from '../lib/storage';
-import { toSyncableSettings, type Holding, type Settings } from '../types';
+import type { Holding, Settings } from '../types';
 
 export type SyncStatus = 'offline' | 'idle' | 'syncing' | 'error';
 
@@ -105,10 +105,10 @@ export function useCloudSync({ holdings, setHoldings, settings, setSettings, onA
         if (cancelled) return;
         const isFirst = !settingsReady;
         settingsReady = true;
-        if (data && !isLocalEcho) setSettings((prev) => ({ ...prev, ...migrateSettings(data) }));
+        if (data && !isLocalEcho) setSettings((prev) => ({ ...prev, ...withoutRemovedSettings(data) }));
         else if (isFirst && !data) {
           const own = isOtherAccount ? DEFAULT_SETTINGS : latest.current.settings;
-          writeSettingsDoc(uid, toSyncableSettings(own)).catch(reportError);
+          writeSettingsDoc(uid, own).catch(reportError);
         }
         if (isFirst) maybeGoIdle();
       },
@@ -131,7 +131,7 @@ export function useCloudSync({ holdings, setHoldings, settings, setSettings, onA
     if (!uid) return;
     if (settingsDebounceRef.current) clearTimeout(settingsDebounceRef.current);
     settingsDebounceRef.current = setTimeout(() => {
-      writeSettingsDoc(uid, toSyncableSettings(next)).catch(reportError);
+      writeSettingsDoc(uid, next).catch(reportError);
     }, SETTINGS_PUSH_DEBOUNCE_MS);
   };
 

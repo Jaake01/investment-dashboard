@@ -2,8 +2,7 @@ import type { PriceEntry } from '../types';
 import { todayDateString } from './dates';
 
 // Binance's public market-data host: no API key and no daily quota (only a
-// generous per-IP weight limit), so crypto can refresh every minute without
-// touching Twelve Data credits.
+// generous per-IP weight limit), so crypto can refresh every minute.
 const BINANCE_TICKER_URL = 'https://data-api.binance.vision/api/v3/ticker/24hr';
 const BINANCE_KLINES_URL = 'https://data-api.binance.vision/api/v3/klines';
 
@@ -11,7 +10,7 @@ const BINANCE_KLINES_URL = 'https://data-api.binance.vision/api/v3/klines';
 const SKIP_SYMBOLS = new Set(['USDT', 'USDC', 'FDUSD', 'DAI', 'TUSD', 'BUSD', 'USD']);
 
 // Holdings may store a crypto symbol as a bare ticker ("BTC") or as a pair
-// ("BTC/USD", the Twelve Data convention). Binance quotes against USDT, which
+// ("BTC/USD"). Binance quotes against USDT, which
 // this app treats as ~USD (the same USDC≈USD assumption as everywhere else).
 export function binanceBaseSymbol(symbol: string): string | null {
   const base = symbol.trim().toUpperCase().split('/')[0];

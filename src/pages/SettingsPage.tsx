@@ -11,10 +11,9 @@ import { todayDateString } from '../lib/dates';
 import { enterDemo, isDemo } from '../lib/demo';
 import { isFirebaseConfigured } from '../lib/firebase';
 import { formatDateTime, formatNumber } from '../lib/format';
-import { PRICE_PROVIDERS } from '../lib/priceProviders';
 import { clearStorage } from '../lib/storage';
 import { downloadTransactionTemplate } from '../lib/template';
-import { activeApiKeyFor, type PriceProviderId, type Theme, type UpColor } from '../types';
+import type { Theme, UpColor } from '../types';
 
 const THEME_OPTIONS: { value: Theme; label: string }[] = [
   { value: 'system', label: '跟隨系統' },
@@ -31,7 +30,7 @@ function AccountCard() {
   const { syncStatus, syncError } = usePortfolio();
   if (!isFirebaseConfigured || isDemo) return null;
   return (
-    <Card title="帳號同步" hint="登入後，持股與設定會同步到你的其他裝置。API key 只留在這台裝置，不會上傳。">
+    <Card title="帳號同步" hint="登入後，持股與設定會同步到你的其他裝置。">
       {loading ? (
         <p className="hint">讀取登入狀態…</p>
       ) : user ? (
@@ -142,7 +141,7 @@ function SourcesCard() {
 }
 
 function QuotesCard() {
-  const { settings, setSettings, fxRate } = usePortfolio();
+  const { fxRate } = usePortfolio();
   const { missingQuotes } = useDataSync();
   return (
     <Card title="報價" hint="股票、加密貨幣與匯率每分鐘自動更新，不需要設定。">
@@ -157,32 +156,7 @@ function QuotesCard() {
       <details>
         <summary>進階：備援來源</summary>
         <div className="details-body">
-          <p>主要來源抓不到時，按「重新整理」會改試這裡設定的來源。</p>
-          <div className="form-row">
-            <label>
-              備援報價 API
-              <select value={settings.priceProvider} onChange={(e) => setSettings({ priceProvider: e.target.value as PriceProviderId })}>
-                <option value="none">不使用</option>
-                {Object.values(PRICE_PROVIDERS).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {settings.priceProvider !== 'none' && (
-              <label>
-                API key
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={activeApiKeyFor(settings)}
-                  onChange={(e) => setSettings(settings.priceProvider === 'finnhub' ? { finnhubApiKey: e.target.value } : { twelveDataApiKey: e.target.value })}
-                />
-              </label>
-            )}
-          </div>
-          <SheetSource title="股價歷史 Sheet" setting="priceHistorySheetUrl" description="台股收盤價的備援，需要 symbol、date、close 三欄。" />
+          <SheetSource title="股價歷史 Sheet" setting="priceHistorySheetUrl" description="台股報價抓不到時，按「重新整理」會改用這裡的收盤價。需要 symbol、date、close 三欄。" />
         </div>
       </details>
     </Card>
@@ -267,7 +241,7 @@ function DataCard() {
       {isClearing && (
         <Modal title="清除這台裝置的資料？" onClose={() => setIsClearing(false)}>
           <p>
-            持股、設定與 API key 都會從這個瀏覽器移除，無法復原。
+            持股與設定都會從這個瀏覽器移除，無法復原。
             {user ? '已同步到帳號的持股與設定不受影響，頁面重新載入後會再次同步下來；如果不希望這樣，請先登出。' : '你沒有登入帳號，建議先匯出備份。'}
           </p>
           <div className="form-actions">

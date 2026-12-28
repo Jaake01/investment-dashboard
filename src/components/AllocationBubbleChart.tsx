@@ -6,11 +6,10 @@ import {
   computeClassCostValues,
   computeClassValues,
   computeDayChangeInGainPct,
+  computeHoldingDayChange,
   computeHoldingMetrics,
   computePreviousClassCostValue,
   computePreviousClassValue,
-  computePreviousSymbolCostValue,
-  computePreviousSymbolValue,
   convertToTwd,
   currencyFor,
   type HoldingMetrics,
@@ -18,7 +17,7 @@ import {
 import { CASH_CURRENCY_ORDER, twdRateForCashCurrency } from '../lib/cashLedger';
 import { formatCurrencyIn, formatPercent } from '../lib/format';
 import { monogramColorFor, monogramFor, realIconUrlFor } from '../lib/icons';
-import { ASSET_CLASS_LABELS, ASSET_CLASSES, CURRENCY_FOR_ASSET_CLASS, type AssetClass, type Currency, type Snapshot } from '../types';
+import { ASSET_CLASS_LABELS, ASSET_CLASSES, CURRENCY_FOR_ASSET_CLASS, type AssetClass, type Currency, type PriceEntry, type Snapshot } from '../types';
 
 // One base hue per asset class, spread evenly around the full color wheel
 // (~70-90° apart) so classes stay visually distinct from each other —
@@ -118,7 +117,7 @@ function buildBubbleData(
   selectedClass: AssetClass | null,
   usdToTwd: number | null,
   jpyToTwd: number | null,
-  snapshots: Snapshot[],
+  prices: Record<string, PriceEntry>,
   cashBalances: Record<string, number>,
 ): BubbleDatum[] {
   const scoped = selectedClass ? metrics.filter((m) => m.holding.assetClass === selectedClass) : metrics;
@@ -143,14 +142,7 @@ function buildBubbleData(
   const fromHoldings = entries.map(({ m, value }) => {
     const symbol = m.holding.symbol;
     const percent = total > 0 ? (value / total) * 100 : 0;
-    const changePct = symbol
-      ? computeDayChangeInGainPct(
-          m.marketValue,
-          m.costValue,
-          computePreviousSymbolValue(snapshots, symbol),
-          computePreviousSymbolCostValue(snapshots, symbol),
-        )
-      : null;
+    const changePct = computeHoldingDayChange(m, prices[symbol]);
     return {
       key: m.holding.id,
       name: symbol || m.holding.name || '未命名',
@@ -807,7 +799,7 @@ export function AllocationBubbleChart() {
   const hasOther = holdings.some((h) => h.assetClass === 'other');
   const classTabs = hasOther ? [...BASE_CLASS_TABS, 'other' as AssetClass] : BASE_CLASS_TABS;
 
-  const data = buildBubbleData(metrics, selectedClass, effectiveUsdToTwd, effectiveJpyToTwd, snapshots, cashBalances);
+  const data = buildBubbleData(metrics, selectedClass, effectiveUsdToTwd, effectiveJpyToTwd, prices, cashBalances);
   const isEmpty = data.length === 0;
   const currency = selectedClass ? CURRENCY_FOR_ASSET_CLASS[selectedClass] : 'TWD';
   const showPie = selectedClass === null && viewMode === 'pie';

@@ -59,7 +59,7 @@ export function CurrencyBreakdown() {
       </div>
       {effectiveUsdToTwd === null && (
         <p className="settings-hint">
-          尚未取得美元/台幣匯率，請到下方設定選擇 Twelve Data 並填入 API key。
+          尚未取得美元/台幣匯率，請按頁首的「立即刷新報價」再試一次。
         </p>
       )}
     </section>

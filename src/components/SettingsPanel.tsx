@@ -1,12 +1,11 @@
 import { usePortfolio } from '../context/PortfolioContext';
 import { useAuth } from '../context/AuthContext';
 import { isFirebaseConfigured } from '../lib/firebase';
-import { PRICE_PROVIDERS } from '../lib/priceProviders';
 import { useFxRate } from '../hooks/useFxRate';
 import type { AutoSyncState } from '../hooks/useAutoSync';
 import { useCashLedger } from '../hooks/useCashLedger';
 import type { RemoteSnapshotsState } from '../hooks/useRemoteSnapshots';
-import { activeApiKeyFor, type PriceProviderId, type Theme } from '../types';
+import type { Theme } from '../types';
 
 const SYNC_STATUS_LABELS: Record<string, string> = {
   idle: '已同步',
@@ -58,7 +57,7 @@ export function SettingsPanel({ history, autoSync }: { history: RemoteSnapshotsS
                 使用 Google 登入
               </button>
               <p className="settings-hint">
-                登入後，持股清單、設定（API key 除外）會同步到你的 Google 帳號（歷史趨勢直接從 Google Sheet 讀取，不另外儲存），其他裝置登入同一個帳號即可看到一致的資料。不登入完全不影響現有功能，資料只存在這台裝置。
+                登入後，持股清單、設定會同步到你的 Google 帳號（歷史趨勢直接從 Google Sheet 讀取，不另外儲存），其他裝置登入同一個帳號即可看到一致的資料。不登入完全不影響現有功能，資料只存在這台裝置。
               </p>
               {signInError && <p className="form-error">{signInError}</p>}
             </>
@@ -105,32 +104,9 @@ export function SettingsPanel({ history, autoSync }: { history: RemoteSnapshotsS
       </div>
 
       <div className="settings-group">
-        <h3>備援報價 API（選填）</h3>
-        <div className="settings-row">
-          <select
-            value={settings.priceProvider}
-            onChange={(e) => setSettings({ priceProvider: e.target.value as PriceProviderId })}
-          >
-            <option value="none">不使用</option>
-            {Object.values(PRICE_PROVIDERS).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-          <input
-            type="password"
-            placeholder="API key"
-            value={activeApiKeyFor(settings)}
-            disabled={settings.priceProvider === 'none'}
-            onChange={(e) => {
-              if (settings.priceProvider === 'finnhub') setSettings({ finnhubApiKey: e.target.value });
-              else if (settings.priceProvider === 'twelvedata') setSettings({ twelveDataApiKey: e.target.value });
-            }}
-          />
-        </div>
+        <h3>報價來源</h3>
         <p className="settings-hint">
-          股票與匯率報價來自自己的 my-chart 報價服務（Yahoo Finance，免費、不需 key），盤中是即時價、收盤後是最新收盤價；這裡的 API 只有在抓不到時才會用到，可以選「不使用」。每個報價來源會分開記住自己的 API key，切換來源不會遺失另一個已經填過的 key。Key 僅儲存在你的瀏覽器 localStorage，不會傳送到除報價來源以外的任何地方。加密貨幣報價來自 Binance（免費、不需 key）。股票、加密貨幣與美元/台幣、日圓/台幣匯率在網頁開著時每分鐘自動更新一次，按頁首的「立即刷新報價」也會更新；有設定現金帳戶 Sheet 網址時也會一併重新讀取現金餘額。
+          股票與匯率報價來自自己的 my-chart 報價服務（Yahoo Finance，免費、不需 key），盤中是即時價、收盤後是最新收盤價。加密貨幣報價來自 Binance（免費、不需 key）。股票、加密貨幣與美元/台幣、日圓/台幣匯率在網頁開著時每分鐘自動更新一次，按頁首的「立即刷新報價」也會更新；有設定現金帳戶 Sheet 網址時也會一併重新讀取現金餘額。
         </p>
         {cashLedgerError && <p className="form-error">現金帳戶讀取失敗：{cashLedgerError}</p>}
       </div>
@@ -138,7 +114,7 @@ export function SettingsPanel({ history, autoSync }: { history: RemoteSnapshotsS
       <div className="settings-group">
         <h3>台股備援報價（股價歷史，選填）</h3>
         <p className="settings-hint">
-          my-chart 報價服務抓不到台股時的備援（Finnhub／Twelve Data 的免費方案都不保證能查到台股）。使用「每日資產數據」GAS 自己維護的
+          my-chart 報價服務抓不到台股時的備援。使用「每日資產數據」GAS 自己維護的
           「股價歷史」分頁（symbol／date／close）當免費資料來源——同一份資料，不用另外再開一個 GOOGLEFINANCE
           即時公式的分頁：那種公式只有 Sheet 被打開或編輯時才會重新計算，長時間沒人開著看就會悄悄停在舊值，看起來
           像即時報價、其實是死的。股價歷史是排程觸發器主動寫進去的，不依賴 Sheet 有沒有被打開，缺點是只有「收盤價」，

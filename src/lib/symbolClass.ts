@@ -7,7 +7,7 @@ const KNOWN_CRYPTO_SYMBOLS = new Set([
 
 // Taiwan-listed tickers are purely numeric (e.g. 2330, 0056) — US tickers
 // never are. Used both to guess the class below and to route TW-specific
-// quote handling (Twelve Data exchange hint) for holdings tagged with a
+// quote handling for holdings tagged with a
 // different class on purpose (e.g. a TW high-dividend ETF someone tracks
 // under 現金 instead of 台股).
 export function looksLikeTwSymbol(symbol: string): boolean {

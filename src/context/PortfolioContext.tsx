@@ -40,7 +40,6 @@ interface PortfolioContextValue {
   addHolding: (input: NewHoldingInput) => void;
   updateHolding: (id: string, patch: Partial<NewHoldingInput>) => void;
   deleteHolding: (id: string) => void;
-  replaceHoldingsFromImport: (rows: ImportedHoldingRow[]) => void;
   mergeHoldingsFromImport: (rows: ImportedHoldingRow[]) => void;
   setSettings: (patch: Partial<Settings>) => void;
   applyPriceUpdates: (entries: PriceEntry[]) => void;
@@ -124,21 +123,6 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     deleteHolding: (id) => {
       setHoldings((prev) => prev.filter((h) => h.id !== id));
       cloudSync.pushHoldingDelete(id);
-    },
-
-    replaceHoldingsFromImport: (rows) => {
-      const next: Holding[] = rows.map((row) => ({
-        id: newId(),
-        symbol: row.symbol,
-        name: row.name,
-        shares: row.shares,
-        avgCost: row.avgCost,
-        assetClass: row.assetClass,
-        source: 'import',
-      }));
-      const removedIds = holdings.map((h) => h.id);
-      setHoldings(next);
-      cloudSync.pushHoldingsReplace(next, removedIds);
     },
 
     mergeHoldingsFromImport: (rows) => {

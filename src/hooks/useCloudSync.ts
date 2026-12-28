@@ -132,10 +132,9 @@ export function useCloudSync({ holdings, setHoldings, settings, setSettingsState
     deleteHoldingDoc(user.uid, id).catch(reportError);
   };
 
-  // Covers both replaceHoldingsFromImport (removedIds = every holding that
-  // existed before the import) and mergeHoldingsFromImport (removedIds =
-  // previously-imported holdings whose symbol dropped out of this sync,
-  // e.g. a fully-sold position — usually empty, but not always).
+  // Used by mergeHoldingsFromImport. removedIds = previously-imported holdings
+  // whose symbol dropped out of this sync, e.g. a fully-sold position —
+  // usually empty, but not always.
   const pushHoldingsReplace = (next: Holding[], removedIds: string[]) => {
     if (!user) return;
     batchUpsertHoldings(user.uid, next).catch(reportError);

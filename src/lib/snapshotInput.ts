@@ -4,8 +4,6 @@ import {
   computeClassCostValues,
   computeClassValues,
   computeHoldingMetrics,
-  computeSymbolCostValues,
-  computeSymbolValues,
   computeTotalCostInTwd,
   computeTotalInTwd,
 } from './calculations';
@@ -45,7 +43,5 @@ export function buildSnapshotInput(
     totalCost: totalCostTwd === null ? undefined : totalCostTwd + cashLedgerTwd,
     classValues,
     classCostValues,
-    symbolValues: computeSymbolValues(metrics),
-    symbolCostValues: computeSymbolCostValues(metrics),
   };
 }

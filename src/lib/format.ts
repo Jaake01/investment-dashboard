@@ -16,10 +16,6 @@ const usdcNumberFormatter = new Intl.NumberFormat('zh-TW', {
   maximumFractionDigits: 0,
 });
 
-const numberFormatter = new Intl.NumberFormat('zh-TW', {
-  maximumFractionDigits: 4,
-});
-
 const roundedSharesFormatter = new Intl.NumberFormat('zh-TW', {
   maximumFractionDigits: 1,
 });
@@ -31,10 +27,6 @@ const roundedSharesFormatter = new Intl.NumberFormat('zh-TW', {
 const tier1Formatter = new Intl.NumberFormat('zh-TW', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const tier2Formatter = new Intl.NumberFormat('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const tier3Formatter = new Intl.NumberFormat('zh-TW', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-
-export function formatCurrency(value: number): string {
-  return currencyFormatter.format(value);
-}
 
 export function formatCurrencyIn(value: number, currency: Currency): string {
   if (currency === 'TWD') return twdFormatter.format(value);
@@ -49,10 +41,6 @@ export function formatCurrencyIn(value: number, currency: Currency): string {
 export function formatAmount(value: number): string {
   const sign = value < 0 ? '-' : '';
   return `${sign}${usdcNumberFormatter.format(Math.abs(value))}`;
-}
-
-export function formatNumber(value: number): string {
-  return numberFormatter.format(value);
 }
 
 // <10: 3 decimals, <100: 2, <1000: 1, >=1000: whole number.

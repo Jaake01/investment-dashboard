@@ -24,11 +24,12 @@ export function Layout() {
   // cash-ledger refresh and the history load all run as soon as
   // the app loads, regardless of which tab is open — Layout is always
   // mounted, SettingsPanel isn't. Each hook dedupes its own background
-  // behavior across multiple mounted instances, so SettingsPanel can still
-  // call these itself for its status display. Quotes and FX
+  // behavior across multiple mounted instances. Sync status is passed down
+  // to SettingsPanel: only the instance that ran the sync knows whether it
+  // failed. Quotes and FX
   // refresh once a minute (free sources, no quota); the button in
   // RefreshControl does the same on demand, plus the fallback sources.
-  useAutoSync();
+  const autoSync = useAutoSync();
   useCashLedger();
   const history = useRemoteSnapshots();
   const autoRefresh = useQuoteAutoRefresh();
@@ -87,7 +88,7 @@ export function Layout() {
           </>
         )}
         {page === 'realized' && <RealizedGains />}
-        {page === 'settings' && <SettingsPanel history={history} />}
+        {page === 'settings' && <SettingsPanel history={history} autoSync={autoSync} />}
       </main>
     </div>
   );

@@ -1,14 +1,12 @@
-import { useState } from 'react';
 import { usePortfolio } from '../context/PortfolioContext';
 import { useAuth } from '../context/AuthContext';
 import { isFirebaseConfigured } from '../lib/firebase';
-import { CsvImportError, fetchAndParseSheet } from '../lib/csv';
 import { PRICE_PROVIDERS } from '../lib/priceProviders';
 import { useFxRate } from '../hooks/useFxRate';
-import { useAutoSync } from '../hooks/useAutoSync';
+import type { AutoSyncState } from '../hooks/useAutoSync';
 import { useCashLedger } from '../hooks/useCashLedger';
 import type { RemoteSnapshotsState } from '../hooks/useRemoteSnapshots';
-import { activeApiKeyFor, type ImportedHoldingRow, type PriceProviderId, type Theme } from '../types';
+import { activeApiKeyFor, type PriceProviderId, type Theme } from '../types';
 
 const SYNC_STATUS_LABELS: Record<string, string> = {
   idle: '已同步',
@@ -21,35 +19,15 @@ const THEME_OPTIONS: { value: Theme; label: string }[] = [
   { value: 'system', label: '系統' },
 ];
 
-export function SettingsPanel({ history }: { history: RemoteSnapshotsState }) {
-  const { settings, setSettings, replaceHoldingsFromImport, mergeHoldingsFromImport, setTransactions, syncStatus, syncError } =
-    usePortfolio();
+export function SettingsPanel({ history, autoSync }: { history: RemoteSnapshotsState; autoSync: AutoSyncState }) {
+  const { settings, setSettings, syncStatus, syncError } = usePortfolio();
   const { user, loading: authLoading, signInError, signInWithGoogle, signOutUser } = useAuth();
   // Price/FX refresh lives in useQuoteAutoRefresh and RefreshControl (header),
   // which shows its own errors — this instance of useFxRate is only for the
   // rate/status display below.
   const { effectiveUsdToTwd, effectiveJpyToTwd, updatedAt: fxUpdatedAt } = useFxRate();
-  const { error: autoSyncError } = useAutoSync();
   const { error: cashLedgerError } = useCashLedger();
   const { lastRemoteDate, checked: remoteChecked, error: historyError } = history;
-
-  const [importError, setImportError] = useState('');
-  const [isImporting, setIsImporting] = useState(false);
-  const [pendingRows, setPendingRows] = useState<ImportedHoldingRow[] | null>(null);
-
-  const handleImportClick = async () => {
-    setImportError('');
-    setIsImporting(true);
-    try {
-      const { rows, transactions } = await fetchAndParseSheet(settings.sheetUrl);
-      setPendingRows(rows);
-      if (transactions) setTransactions(transactions);
-    } catch (err) {
-      setImportError(err instanceof CsvImportError ? err.message : '匯入失敗，請確認網址是否正確');
-    } finally {
-      setIsImporting(false);
-    }
-  };
 
   return (
     <section className="card">
@@ -104,9 +82,9 @@ export function SettingsPanel({ history }: { history: RemoteSnapshotsState }) {
       </div>
 
       <div className="settings-group">
-        <h3>Google Sheet 匯入</h3>
+        <h3>持股 Google Sheet</h3>
         <p className="settings-hint">
-          在 Google Sheet 使用「檔案 → 共用 → 發布到網路」，格式選擇 CSV，將產生的網址貼在下方。支援兩種格式，程式會自動判斷：
+          在 Google Sheet 使用「檔案 → 共用 → 發布到網路」，格式選擇 CSV，將產生的網址貼在下方，貼上後會立即讀取，之後網頁開著時每 15 分鐘自動同步一次。Sheet 裡已賣光的持股會自動移除，Sheet 沒有的手動持股不受影響。支援兩種格式，程式會自動判斷：
           「持股快照」（symbol、shares、avgCost，assetClass 與 name 選填）或「交易紀錄」（交易日期、類別、代號、動作、成交價格、成交金額，名稱選填——有「動作」欄位就視為交易紀錄，自動換算股數與加權平均成本，並可在「已實現損益」分頁看到每筆賣出的損益）。
         </p>
         <div className="settings-row">
@@ -116,42 +94,13 @@ export function SettingsPanel({ history }: { history: RemoteSnapshotsState }) {
             value={settings.sheetUrl}
             onChange={(e) => setSettings({ sheetUrl: e.target.value })}
           />
-          <button className="btn" onClick={handleImportClick} disabled={isImporting}>
-            {isImporting ? '匯入中…' : '匯入'}
-          </button>
         </div>
-        {importError && <p className="form-error">{importError}</p>}
-        {autoSyncError && <p className="form-error">自動同步失敗：{autoSyncError}</p>}
-
-        {pendingRows && (
-          <div className="import-confirm">
-            <p>
-              已讀取 {pendingRows.length} 筆資料，請選擇匯入方式：
-            </p>
-            <div className="settings-row">
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  mergeHoldingsFromImport(pendingRows);
-                  setPendingRows(null);
-                }}
-              >
-                依代號合併（保留其他手動持股）
-              </button>
-              <button
-                className="btn btn-danger"
-                onClick={() => {
-                  replaceHoldingsFromImport(pendingRows);
-                  setPendingRows(null);
-                }}
-              >
-                整批覆蓋
-              </button>
-              <button className="btn" onClick={() => setPendingRows(null)}>
-                取消
-              </button>
-            </div>
-          </div>
+        {autoSync.error ? (
+          <p className="form-error">自動同步失敗：{autoSync.error}</p>
+        ) : (
+          autoSync.lastSyncedAt && (
+            <p className="settings-hint">上次同步：{new Date(autoSync.lastSyncedAt).toLocaleString('zh-TW')}</p>
+          )
         )}
       </div>
 

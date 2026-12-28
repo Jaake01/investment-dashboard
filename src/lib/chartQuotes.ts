@@ -17,6 +17,7 @@ const CURRENCY_CODES = new Set(['USD', 'TWD', 'JPY']);
 
 interface WorkerQuote {
   bars?: { t: number; c: number }[]; // t = trading day as UTC midnight (ms)
+  time?: number; // last quote (ms)
   error?: string;
 }
 
@@ -76,6 +77,14 @@ function isNotFound(quote: WorkerQuote | undefined): boolean {
   return quote?.error !== undefined && /404|no data|not found/i.test(quote.error);
 }
 
+// A real symbol that hasn't traded in the worker's whole 5-day window (thinly
+// traded ETNs), as opposed to bars missing because of a hiccup: then the last
+// quote would be recent.
+const IDLE_AFTER_MS = 5 * 86_400_000;
+export function isIdle(quote: WorkerQuote | undefined, now = Date.now()): boolean {
+  return quote?.bars?.length === 0 && quote.time !== undefined && now - quote.time > IDLE_AFTER_MS;
+}
+
 // Yahoo sometimes omits a recent day's bar for a symbol, which would turn the
 // price into the close before last, or the day change into a 2-day change.
 // my-chart's summary has the gap filled, so whichever knows the later day wins.
@@ -118,10 +127,19 @@ const resolvedCandidate = new Map<string, string>();
 
 export interface ChartQuotesResult {
   entries: PriceEntry[];
+  // Symbols without a recent trade: their last known price still stands (see
+  // carryForward). Not counted against `complete`.
+  idle: string[];
   // False when something failed temporarily, i.e. a missing symbol might just
   // be down rather than unknown. Callers must not record a snapshot then: it
   // would file an old price under today's date.
   complete: boolean;
+}
+
+// The entry for an idle symbol: same price, no change today.
+export function carryForward(previous: PriceEntry): PriceEntry {
+  const { symbol, price } = previous;
+  return { symbol, price, changePercent: 0, previousClose: price, updatedAt: new Date().toISOString() };
 }
 
 // Regular-session price: live during trading hours, otherwise the latest
@@ -132,6 +150,7 @@ export async function fetchChartQuotes(
   items: { symbol: string; assetClass?: AssetClass }[],
 ): Promise<ChartQuotesResult> {
   const entries: PriceEntry[] = [];
+  const idle: string[] = [];
   let complete = true;
   let pending = items
     .map(({ symbol, assetClass }) => {
@@ -140,7 +159,7 @@ export async function fetchChartQuotes(
       return { symbol, candidates: known ? [known] : candidates };
     })
     .filter((p) => p.candidates.length > 0);
-  if (pending.length === 0) return { entries, complete };
+  if (pending.length === 0) return { entries, idle, complete };
   const summaryPromise = fetchJson<Record<string, SummaryEntry>>(SUMMARY_URL).catch(
     (): Record<string, SummaryEntry> => ({}),
   );
@@ -150,8 +169,8 @@ export async function fetchChartQuotes(
     try {
       result = await fetchWorker(Array.from(new Set(pending.map((p) => p.candidates[0]))));
     } catch (err) {
-      if (entries.length === 0) throw err;
-      return { entries, complete: false }; // the .TWO retry failed; keep the first round's quotes
+      if (entries.length === 0 && idle.length === 0) throw err;
+      return { entries, idle, complete: false }; // the .TWO retry failed; keep the first round's quotes
     }
     if (result.failed) complete = false;
     const summary = await summaryPromise;
@@ -165,12 +184,15 @@ export async function fetchChartQuotes(
       if (quote) {
         entries.push({ symbol, ...quote, updatedAt });
         resolvedCandidate.set(symbol, candidate);
+      } else if (isIdle(workerQuote)) {
+        idle.push(symbol);
+        resolvedCandidate.set(symbol, candidate);
       } else if (workerQuote && !isNotFound(workerQuote)) complete = false;
       else if (rest.length > 0) next.push({ symbol, candidates: rest });
     }
     pending = next;
   }
-  return { entries, complete };
+  return { entries, idle, complete };
 }
 
 export async function fetchChartFxRates(): Promise<{ usdToTwd?: number; jpyToTwd?: number }> {

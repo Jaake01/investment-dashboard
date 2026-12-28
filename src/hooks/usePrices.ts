@@ -4,7 +4,7 @@ import { getProvider, PriceFetchError } from '../lib/priceProviders';
 import { CsvImportError } from '../lib/csv';
 import { fetchPriceHistorySheet, lookupQuote } from '../lib/priceHistorySheet';
 import { fetchBinanceQuotes } from '../lib/binanceQuotes';
-import { fetchChartQuotes } from '../lib/chartQuotes';
+import { carryForward, fetchChartQuotes } from '../lib/chartQuotes';
 import { looksLikeTwSymbol } from '../lib/symbolClass';
 import { buildSnapshotInput } from '../lib/snapshotInput';
 import { useFxRate } from './useFxRate';
@@ -75,15 +75,17 @@ export function usePrices() {
 
     let remainingSymbols = staleSymbols;
     let chartComplete = true;
+    let idleSymbols: string[] = [];
     if (remainingSymbols.length > 0) {
       try {
-        const { entries, complete } = await fetchChartQuotes(
+        const { entries, idle, complete } = await fetchChartQuotes(
           remainingSymbols.map((symbol) => ({
             symbol,
             assetClass: holdings.find((h) => h.symbol.trim() === symbol)?.assetClass,
           })),
         );
         chartComplete = complete;
+        idleSymbols = idle;
         fetchedEntries.push(...entries);
         const covered = new Set(entries.map((e) => e.symbol));
         remainingSymbols = remainingSymbols.filter((symbol) => !covered.has(symbol));
@@ -115,6 +117,13 @@ export function usePrices() {
       }
     }
 
+    // No recent trade and nothing in the Sheet: the last known price stands.
+    remainingSymbols = remainingSymbols.filter((symbol) => {
+      const previous = idleSymbols.includes(symbol) ? pricesRef.current[symbol] : undefined;
+      if (previous) fetchedEntries.push(carryForward(previous));
+      return !previous;
+    });
+
     if (remainingSymbols.length > 0) {
       const provider = getProvider(settings.priceProvider);
       const apiKey = activeApiKeyFor(settings);
@@ -143,7 +152,8 @@ export function usePrices() {
     if (fetchedEntries.length > 0) applyPriceUpdates(fetchedEntries);
     // Not when stock quotes failed and no fallback covered them: that would
     // file an old price under today's date.
-    const allStocksQuoted = chartComplete || fetchedEntries.length === staleSymbols.length;
+    const idleUnpriced = remainingSymbols.some((s) => idleSymbols.includes(s) && !fetchedEntries.some((e) => e.symbol === s));
+    const allStocksQuoted = (chartComplete && !idleUnpriced) || fetchedEntries.length === staleSymbols.length;
     if (allStocksQuoted && (fetchedEntries.length > 0 || cryptoEntries.length > 0)) {
       const mergedPrices = { ...pricesRef.current };
       // If nothing re-rendered since the crypto quotes were applied (no

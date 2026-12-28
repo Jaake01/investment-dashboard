@@ -3,7 +3,7 @@ import { useDataSync, type SourceId } from '../context/DataSyncContext';
 import { usePortfolio } from '../context/PortfolioContext';
 import { formatDateTime } from '../lib/format';
 
-type UrlSetting = 'sheetUrl' | 'cashLedgerSheetUrl' | 'dailyAssetSheetUrl' | 'snapshotsUrl' | 'priceHistorySheetUrl';
+type UrlSetting = 'sheetUrl' | 'cashLedgerSheetUrl' | 'dailyAssetSheetUrl' | 'priceHistorySheetUrl';
 
 const STATE_LABELS = { off: '未設定', loading: '同步中…', ok: '已連線', error: '連線失敗' };
 

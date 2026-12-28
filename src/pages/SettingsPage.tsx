@@ -183,7 +183,6 @@ function QuotesCard() {
             )}
           </div>
           <SheetSource title="股價歷史 Sheet" setting="priceHistorySheetUrl" description="台股收盤價的備援，需要 symbol、date、close 三欄。" />
-          <SheetSource title="每日快照 JSON" setting="snapshotsUrl" source="history" description="由 GitHub Actions 每日記錄的 snapshots.json，沒有設定「每日資產數據」時使用。不含現金帳戶餘額。" />
         </div>
       </details>
     </Card>

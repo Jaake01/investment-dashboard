@@ -58,14 +58,14 @@ export function DataSyncProvider({ children }: { children: ReactNode }) {
     return {
       holdings: settings.sheetUrl.trim(),
       cash: settings.cashLedgerSheetUrl.trim(),
-      history: settings.dailyAssetSheetUrl.trim() || settings.snapshotsUrl.trim(),
+      history: settings.dailyAssetSheetUrl.trim(),
       // FX is needed even without a quotable holding, e.g. for a USD balance.
       quotes:
         items.length > 0 || holdings.length > 0 || settings.cashLedgerSheetUrl.trim()
           ? `fx,${items.map((i) => `${i.assetClass}:${i.symbol}`).sort().join(',')}`
           : '',
     };
-  }, [holdings, settings.sheetUrl, settings.cashLedgerSheetUrl, settings.dailyAssetSheetUrl, settings.snapshotsUrl]);
+  }, [holdings, settings.sheetUrl, settings.cashLedgerSheetUrl, settings.dailyAssetSheetUrl]);
 
   // Runs outlive renders; they read the latest state through this ref, so a
   // result is never applied on top of stale holdings or rates.
@@ -93,7 +93,7 @@ export function DataSyncProvider({ children }: { children: ReactNode }) {
           const balances = await fetchCashLedgerSheet(key);
           if (!isStale()) latest.current.portfolio.applyCashBalances(balances);
         } else if (id === 'history') {
-          const history = await fetchHistory(s);
+          const history = await fetchHistory(key);
           if (!isStale()) latest.current.portfolio.applyHistory(history);
         } else {
           const result = await refreshQuotes(quoteItemsFor(h), s, prices, { withFallbacks: manual });

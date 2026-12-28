@@ -210,8 +210,7 @@ export async function fetchChartFxRates(): Promise<{ usdToTwd?: number; jpyToTwd
 export type DailyBar = { t: number; c: number };
 
 // Dated daily closes for one Yahoo symbol: my-chart's static history, with the
-// worker's last few days on top. Used by the daily snapshot script, which has
-// to know which day a price belongs to rather than just "the latest".
+// worker's last few days on top.
 async function fetchDailyBars(yahooSymbol: string): Promise<DailyBar[]> {
   const file = yahooSymbol.replace(/[^A-Za-z0-9.-]/g, '_');
   const [history, live] = await Promise.all([
@@ -237,17 +236,4 @@ export async function fetchDailyBarsFor(symbol: string, assetClass?: AssetClass)
     if (bars.length > 0) return bars;
   }
   return [];
-}
-
-export function fetchUsdToTwdBars(): Promise<DailyBar[]> {
-  return fetchDailyBars('TWD=X');
-}
-
-// The close that was current at the end of `date` (YYYY-MM-DD): that day's own
-// bar, or the last one before it for weekends/holidays. Never a later day's.
-const MAX_CLOSE_AGE_MS = 15 * 86_400_000; // longest holiday closure (農曆年), with room for thinly traded ETNs
-export function closeOn(bars: DailyBar[], date: string, maxAgeMs = MAX_CLOSE_AGE_MS): number | undefined {
-  const day = Date.parse(`${date}T00:00:00Z`);
-  const bar = bars.filter((b) => b.t <= day).at(-1);
-  return bar && day - bar.t <= maxAgeMs ? bar.c : undefined;
 }

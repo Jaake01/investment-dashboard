@@ -47,7 +47,6 @@ npm run build
 | `src/lib` | 計算、解析與資料讀取，沒有 React；`tests` 測的主要是這裡 |
 | `src/context` | 狀態：`PortfolioContext`（資料）、`DataSyncContext`（所有自動更新的排程）、`UiContext` |
 | `src/pages`、`src/components` | 畫面；圖表是自製的 SVG，在 `components/charts` |
-| `scripts/record-daily-snapshot.ts` | 每天由 GitHub Actions 執行，把當天總值寫進 `data` 分支 |
 
 ## 部署
 
@@ -57,7 +56,6 @@ push 到 `main` 會自動建置並部署到 GitHub Pages。第一次需要在 re
 
 - `FIREBASE_*`：啟用 Google 登入與跨裝置同步，權限規則見 `firestore.rules`
 - `QUOTE_WORKER_URL`、`QUOTE_HISTORY_URL`：自己架設的報價服務。預設的服務只接受來自 `jaake01.github.io` 與 localhost 的請求，部署到其他網域時必須設定
-- `SNAPSHOT_SHEET_URL`：每日快照要讀的交易紀錄 Sheet
 
 ## 注意事項
 

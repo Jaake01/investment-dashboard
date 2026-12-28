@@ -25,7 +25,7 @@ import { daysBetween } from './dates';
 // margin, not a real financial figure, so a fixed approximate rate is
 // precise enough here; pulling in the live FX rate would mean threading it
 // through every processTransactions call site (Sheet auto-sync, manual
-// import, RealizedGains, the daily-snapshot script) for no real benefit.
+// import, RealizedGains) for no real benefit.
 const DUST_VALUE_THRESHOLD_USD = 5;
 const APPROX_USD_TO_TWD = 32;
 // Rounding to a fixed precision after every update — far finer than any

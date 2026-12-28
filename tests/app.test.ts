@@ -3,7 +3,6 @@ import { packCircles, squarify } from '../src/components/charts/layout';
 import { niceScale } from '../src/components/charts/scale';
 import { createBackup, parseBackup, toCsv } from '../src/lib/backup';
 import { toQuote } from '../src/lib/chartQuotes';
-import { LEGACY_SNAPSHOTS_URL } from '../src/lib/config';
 import { createDemoData } from '../src/lib/demo';
 import { formatCompact, formatMoney, formatPercent, formatPrice, formatShares, toneOf } from '../src/lib/format';
 import { buildPortfolioView } from '../src/lib/portfolioView';
@@ -37,8 +36,10 @@ describe('formatting', () => {
 });
 
 describe('settings', () => {
-  it('keeps the history of an install from before it was a setting', () => {
-    expect(normalizeSettings({ sheetUrl: 'https://x', theme: 'dark' })).toMatchObject({ snapshotsUrl: LEGACY_SNAPSHOTS_URL, theme: 'dark', upColor: 'red' });
+  it('fills in what an older version did not have, and drops what it no longer uses', () => {
+    const settings = normalizeSettings({ sheetUrl: 'https://x', theme: 'dark', snapshotsUrl: 'https://y' });
+    expect(settings).toMatchObject({ sheetUrl: 'https://x', theme: 'dark', upColor: 'red' });
+    expect(settings).not.toHaveProperty('snapshotsUrl');
   });
   it('starts a new install empty', () => {
     expect(normalizeSettings({})).toEqual(DEFAULT_SETTINGS);

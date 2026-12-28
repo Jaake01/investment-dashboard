@@ -56,16 +56,12 @@ export function computeGainPct(value: number, cost: number | null | undefined): 
   return ((value - cost) / cost) * 100;
 }
 
-function sumBy<K extends string>(
-  metrics: HoldingMetrics[],
-  keyOf: (m: HoldingMetrics) => K | '',
-  valueOf: (m: HoldingMetrics) => number,
-): Partial<Record<K, number>> {
-  const map: Partial<Record<K, number>> = {};
+function sumByClass(metrics: HoldingMetrics[], valueOf: (m: HoldingMetrics) => number): Partial<Record<AssetClass, number>> {
+  const map: Partial<Record<AssetClass, number>> = {};
   for (const m of metrics) {
-    const key = keyOf(m);
-    if (m.marketValue <= 0 || !key) continue;
-    map[key] = (map[key] ?? 0) + valueOf(m);
+    if (m.marketValue <= 0) continue;
+    const { assetClass } = m.holding;
+    map[assetClass] = (map[assetClass] ?? 0) + valueOf(m);
   }
   return map;
 }
@@ -75,8 +71,6 @@ export interface MetricsTotals {
   totalCost: number;
   classValues: Partial<Record<AssetClass, number>>;
   classCostValues: Partial<Record<AssetClass, number>>;
-  symbolValues: Record<string, number>;
-  symbolCostValues: Record<string, number>;
 }
 
 // The figures a daily snapshot stores: totals in TWD, the rest in each class's
@@ -85,14 +79,10 @@ export interface MetricsTotals {
 export function computeSnapshotTotals(metrics: HoldingMetrics[], usdToTwd: number): MetricsTotals {
   const twd = (value: number, m: HoldingMetrics) => convertToTwd(value, currencyFor(m.holding), usdToTwd)!;
   const classValue = (value: number, m: HoldingMetrics) => (m.holding.assetClass === 'cash' ? twd(value, m) : value);
-  const classOf = (m: HoldingMetrics) => m.holding.assetClass;
-  const symbolOf = (m: HoldingMetrics) => m.holding.symbol;
   return {
     totalValue: metrics.reduce((sum, m) => sum + twd(m.marketValue, m), 0),
     totalCost: metrics.reduce((sum, m) => sum + twd(m.costValue, m), 0),
-    classValues: sumBy(metrics, classOf, (m) => classValue(m.marketValue, m)),
-    classCostValues: sumBy(metrics, classOf, (m) => classValue(m.costValue, m)),
-    symbolValues: sumBy(metrics, symbolOf, (m) => m.marketValue) as Record<string, number>,
-    symbolCostValues: sumBy(metrics, symbolOf, (m) => m.costValue) as Record<string, number>,
+    classValues: sumByClass(metrics, (m) => classValue(m.marketValue, m)),
+    classCostValues: sumByClass(metrics, (m) => classValue(m.costValue, m)),
   };
 }

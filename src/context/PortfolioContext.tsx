@@ -107,7 +107,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
   );
   const processed = useMemo(() => processTransactions(transactions), [transactions]);
 
-  const hasHistorySource = demo !== null || Boolean(settings.dailyAssetSheetUrl.trim() || settings.snapshotsUrl.trim());
+  const hasHistorySource = demo !== null || Boolean(settings.dailyAssetSheetUrl.trim());
   const today = useMemo(
     () => (quotesDate !== null && quotesDate === todayDateString() ? snapshotFromView(view, usdToTwd, quotesDate) : null),
     [view, usdToTwd, quotesDate],
@@ -162,7 +162,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         // A disconnected Sheet's numbers shouldn't linger in the totals.
         if (patch.cashLedgerSheetUrl !== undefined && !patch.cashLedgerSheetUrl.trim()) setCashBalances({});
         if (patch.sheetUrl !== undefined && !patch.sheetUrl.trim()) setTransactions([]);
-        if (patch.dailyAssetSheetUrl !== undefined || patch.snapshotsUrl !== undefined) setRemoteHistory([]);
+        if (patch.dailyAssetSheetUrl !== undefined) setRemoteHistory([]);
       },
       restoreBackup: (backup) => {
         const restored = new Set(backup.holdings.map((h) => h.id));

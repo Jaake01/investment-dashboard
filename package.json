@@ -8,8 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
-    "preview": "vite preview",
-    "snapshot": "tsx scripts/record-daily-snapshot.ts"
+    "preview": "vite preview"
   },
   "dependencies": {
     "firebase": "^12.16.0",
@@ -25,7 +24,6 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
     "oxlint": "^1.71.0",
-    "tsx": "^4.19.2",
     "typescript": "~6.0.2",
     "vite": "^8.1.1",
     "vitest": "^5.1.2"

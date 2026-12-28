@@ -68,9 +68,6 @@ export interface Settings {
   // the daily-snapshot GitHub Action has been running. The record for all
   // past days when set (see useRemoteSnapshots).
   dailyAssetSheetUrl: string;
-  // Optional: a snapshots.json written by .github/workflows/daily-snapshot.yml,
-  // used as the history when there is no dailyAssetSheetUrl.
-  snapshotsUrl: string;
   // 'system' follows the OS/browser prefers-color-scheme; 'light'/'dark' force it.
   theme: Theme;
   upColor: UpColor;
@@ -131,8 +128,6 @@ export interface Snapshot {
   // Native currency of each class (現金 in TWD, since it can mix currencies).
   classValues?: Partial<Record<AssetClass, number>>; // market value
   classCostValues?: Partial<Record<AssetClass, number>>; // cost basis
-  symbolValues?: Record<string, number>; // native currency, per holding symbol (market value)
-  symbolCostValues?: Record<string, number>; // native currency, per holding symbol (cost basis)
 }
 
 export interface ImportedHoldingRow {
